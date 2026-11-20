@@ -1,38 +1,56 @@
-# toPrompt-web-sandbox-template
+# toPrompt-game-template
 
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+The deterministic foundation toPrompt uses to generate **single-player 2D browser games** (project type `GAME`).
+Next.js 16 + React 19 + Tailwind 4 + shadcn/ui shell, **Phaser 3.90** game, everything generated in code
+(no image, audio or font files).
 
-## Getting Started
+- **Locked foundation** (written once, hash-checked by `foundation.lock.json`): Phaser boot and React lifecycle,
+  Retina sharpness, refresh-rate-matched physics, unified keyboard/touch/swipe input, synthesized sound, local
+  storage + settings, feel effects, code-generated art, the HUD/overlay/settings shell, and the checks.
+- **The AI writes only the game**: `src/game/game.config.ts`, `src/game/scenes/`, `entities/`, `data/`
+  (incl. the required `data/tuning.ts`), `art/`. The contract is **[GAME_TEMPLATE_RULES.md](GAME_TEMPLATE_RULES.md)**
+  (pasted into generation prompts).
 
-First, run the development server:
+## Scripts
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+| Command | What it does |
+|---|---|
+| `pnpm dev` / `pnpm build` / `pnpm start` | Next.js |
+| `pnpm game:use <name>` | Copy `examples/<name>` into `src/game/` (editable folders + `game.config.ts`; never touches `core/`) |
+| `pnpm check:game` | Static checks R1–R12 over `src/game` and every example, plus `tsc --noEmit` (`--no-typecheck` to skip) |
+| `pnpm smoke [--profile normal\|cpu4x\|nogpu\|all] [--seconds 10] [--url …] [--out smoke-report.json]` | Playwright runtime + smoothness test; starts `next dev` itself when no `--url` |
+| `pnpm smoke --url https://orbital-eat.base44.app --profile normal --baseline` | Frame-timing baseline → `baseline-orbital-eat.json` |
+| `pnpm lock:foundation` | Re-hash the locked files after an intended foundation change |
+| `pnpm typecheck` / `pnpm lint` | |
+
+Smoke profiles: `normal` (headed, GPU, DPR 2 — pass ≥ 58 fps avg and ≤ 2 frames > 25 ms), `cpu4x` (CPU throttled ×4,
+report only), `nogpu` (headless `--disable-gpu` — must fall back to the Canvas renderer, ≥ 30 fps, ≤ 5 frames > 50 ms).
+`window.__GAME_DEBUG__` exposes renderer, quality, fps, status, event counts, audio state and errors.
+
+## Layout
+
+```
+src/app/                 layout (viewport, error bridge), page (<GameShell/>), globals.css      LOCKED
+src/components/game/     PhaserGame, GameShell, Hud, TouchControls, overlays/*, hooks           LOCKED
+src/game/core/           main, BaseScene, camera, controls, art, fx, soundSynth, storage,        LOCKED
+                         settings, rng, quality, renderer, debug, EventBus, types, configSchema, GameCanvas
+src/game/game.config.ts  + scenes/ entities/ data/ art/                                          EDITABLE (AI)
+examples/                platformer · grid-puzzle · card-golf (reference games, few-shot examples)
+scripts/                 use-example · check-game · smoke · lock-foundation
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Examples
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+| Example | Style | Shows |
+|---|---|---|
+| `platformer` (default) | action, Arcade, `dpad+1`, landscape | 2 tile-array levels, camera follow, pixel art, coins/slimes/spikes/flag, coyote time + jump buffer |
+| `grid-puzzle` | grid, no physics, `swipe`, portrait | Sokoban, 3 BFS-verified levels, 90 ms tweens, undo/restart, input buffering |
+| `card-golf` | pointer, no physics, `pointer`, portrait | Golf solitaire with SVG cards, seeded deal (Daily/Endless), streak scoring |
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+### Adding an example
+1. Create `examples/<name>/` with `game.config.ts`, `scenes/index.ts` (Boot first), and `data/tuning.ts`
+   (+ `entities/`, `art/` as needed). Import the foundation via `@/game/core/...`, your own files relatively.
+2. `pnpm check:game` (examples are checked in place), then `pnpm game:use <name> && pnpm smoke --profile all`.
 
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Online add-ons (leaderboard, daily board, cloud save, accounts) are reserved in `game.config.addons` and will plug in
+through `core/` (the storage API is already async).

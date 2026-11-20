@@ -1,17 +1,177 @@
-# GAME_TEMPLATE_RULES (draft — spike findings)
+# GAME_TEMPLATE_RULES — contract for AI-written games
 
-## Spike findings (step 12.1)
+You write **one single-player 2D game** on a locked Phaser 3.90 foundation. The foundation already does boot,
+React lifecycle, smoothness, input (keyboard + touch), sound, storage, effects, menus/HUD/overlays and checks.
+You only write the game itself, in the editable paths below. `pnpm check:game` must pass.
 
-- `import Phaser from 'phaser'` is unsafe: bundlers resolve Phaser's `module` field (`dist/phaser.esm.js`), which has
-  **no default export**. Use `import * as Phaser from 'phaser'` everywhere.
-- Dynamic `import()` from a client component works under `next dev` (Turbopack) and `next build && next start`.
-  Phaser ends up in its own ~1.2 MB lazy chunk.
-- With the `cancelled` flag pattern there is exactly **one canvas** in dev Strict Mode and in production.
-- `Phaser.Core.Events.READY` fires as expected in 3.90.
-- Sharpness at DPR 2 (1280 px window, Playwright `deviceScaleFactor: 2`):
-  - **A** (logical canvas + `Text.setResolution`) is visibly soft: the canvas backing store is only 1280 px wide, so
-    everything (text included) is upscaled by the browser. A cannot meet the bar.
-  - **B** (canvas = logical × renderScale, main camera zoomed by renderScale) is crisp for text, live Graphics lines
-    and generated textures. Arcade bodies stay in logical units; pointer `worldX/worldY` are logical.
-  - **Chosen: B.** `pointer.x/y` are canvas pixels under B → game code must use `pointer.worldX/worldY`.
-- Display here is 60 Hz (MacBook Liquid Retina, no ProMotion) — 120 Hz could not be checked visually.
+## 1. Paths
+
+| Path | Who |
+|---|---|
+| `src/game/game.config.ts` | **you** — `export const gameConfig = defineGame({...})` |
+| `src/game/scenes/` | **you** — `index.ts` exports `scenes`; one class per scene |
+| `src/game/entities/` `src/game/data/` `src/game/art/` | **you** — plain TypeScript |
+| `src/game/data/tuning.ts` | **you, required** — every gameplay number (see §9) |
+| `src/game/core/**`, `src/components/game/**`, `src/app/{layout,page}.tsx`, `src/app/globals.css` | LOCKED (hash-checked by `foundation.lock.json`) |
+
+Imports: the foundation via `@/game/core/...`; your own files with relative paths (`../data/tuning`).
+Phaser: `import * as Phaser from 'phaser'` (Phaser's ESM build has **no default export**).
+
+## 2. Required structure
+
+```ts
+// game.config.ts — no phaser import (directly or through what it imports)
+import { defineGame } from '@/game/core/configSchema';
+import { TUNING } from './data/tuning';
+export const gameConfig = defineGame({
+  id: 'my-game',                // [a-z0-9-], storage namespace
+  title: 'My Game', tagline: 'One line pitch',
+  style: 'action',              // action | physics | grid | pointer | story
+  orientation: 'landscape',     // landscape = 1280×720, portrait = 720×1280 logical units
+  pixelArt: false,              // true = nearest-neighbour filtering + roundPixels
+  physics: { engine: 'arcade', gravityY: TUNING.gravity }, // or { engine: 'matter', gravityY } or { engine: 'none' }
+  controls: { scheme: 'dpad+1', hint: '← → move · Space jump', touchHint: '◀ ▶ move · Ⓐ jump' },
+  hud: [{ key: 'score', label: 'Score' }, { key: 'lives', label: 'Lives', format: 'hearts', max: 3 }], // ≤ 6
+  startScene: 'Game', levels: 1,
+  theme: { background: '#0b1020', primary: '#7c9cff', accent: '#ffd166', text: '#ffffff', font: 'rounded' },
+  features: { localLeaderboard: true, dailyChallenge: false },
+});
+```
+- `controls.scheme`: `dpad` (4 dirs) · `dpad+1` (+A) · `dpad+2` (+A, B) · `pointer` · `swipe` · `none`. Touch buttons are drawn by the shell for dpad schemes only.
+- `hud[].format`: `number` (count-up, separators) · `time` (seconds → mm:ss) · `hearts` (needs `max`) · `bar` (needs `max`) · `text`.
+- `theme.font`: `sans | mono | rounded | pixel` (system font stacks, no downloads). Colours must be hex.
+- `scenes/index.ts`: `export const scenes = [BootScene, GameScene, ...]` — **Boot first, key `'Boot'`**.
+- Boot generates every texture in `onPreload()` (with `art.*`), may create global animations in `onCreate()`, then idles. The shell shows the start screen; **Play** starts `startScene`.
+- Never build menus, pause screens, HUD, game-over or settings in Phaser — the shell does all of that.
+
+## 3. Coordinates and sharpness (approach B — read this)
+
+- All game code uses **logical units**: `this.W × this.H` = 1280×720 or 720×1280. Physics, cameras, tweens, text: logical.
+- The canvas is rendered at `renderScale` × logical (min(devicePixelRatio, 2) on WebGL, 1 on Canvas) and the main camera is zoomed to match. It behaves like an unzoomed camera: `scrollX/Y` = top-left in world units, `setScrollFactor(0)` objects sit at screen coordinates, `startFollow`, `setBounds`, `setDeadzone`, `centerOn`, `worldView` all work normally.
+- **Pointers: read `pointer.worldX / pointer.worldY`.** `pointer.x / .y / downX` are canvas pixels (check rule R12).
+- Don't call `setZoom`/`zoomTo`/`setRotation` on the main camera (zoom is reserved for renderScale). Don't add extra cameras.
+- Use `this.text(...)` for text (crisp at renderScale). Use `art.*` for textures (rasterised at renderScale, displayed at logical size).
+- `art.*` textures must not be used as Tilemap tilesets or TileSprite fills (those read raw pixels) — build levels from Images + merged static bodies (see the platformer).
+
+## 4. Scenes: hooks, never lifecycle methods
+
+```ts
+import { BaseScene, type SceneData } from '@/game/core/BaseScene';
+export class GameScene extends BaseScene {
+  constructor() { super('Game'); }
+  protected onInit(data?: SceneData) {}            // optional
+  protected onPreload() {}                          // optional (Boot uses it)
+  protected onCreate(data?: SceneData) {}           // required: build everything, pools, colliders, timers
+  protected onUpdate(time: number, dt: number) {}   // optional: dt in ms, clamped to 50
+  protected onShutdown() {}                         // optional: stop music loops etc.
+}
+```
+Never define `init`, `preload`, `create`, `update` (R4). `onUpdate` stops after `gameOver`/`levelComplete` and during `hitStop`.
+`data` = `{ level, score }` when started by the shell or by `next-level`.
+
+### BaseScene API
+| Member | Example |
+|---|---|
+| `W`, `H` | `this.add.image(this.W / 2, this.H / 2, 'bg')` |
+| `level` | `const def = LEVELS[this.level - 1]` |
+| `rng` (seeded; daily seed in Daily mode) | `this.rng.int(1, 6)`, `this.rng.pick(list)`, `this.rng.shuffle(deck)`, `this.rng.chance(0.2)`, `this.rng.float(0, 1)` |
+| `controls` | `if (this.controls.justDown('action1')) jump()` |
+| `stat(key, value)` | `this.stat('score', this.score)` (cheap: only emits on change) |
+| `gameOver({ score, won, stats? })` | `this.gameOver({ score, won: false, stats: { Time: '42s' } })` — saves score, plays sound, shows overlay |
+| `levelComplete({ level, score, stats? })` | `this.levelComplete({ level: this.level, score })` — on the last level this becomes `gameOver({ won: true })` |
+| `dialog({ speaker?, text, choices? })` | `const id = await this.dialog({ text: 'Open the door?', choices: [{ id: 'y', label: 'Yes' }] })` |
+| `text(x, y, str, style?)` | `this.text(20, 20, 'Wave 3', { fontSize: '28px' })` |
+| `listen(event, fn)` | `this.listen('quality-changed', (q) => ...)` (auto-removed on shutdown) |
+| `fx`, `sfx`, `quality` | see below; `if (this.quality === 'high') ...` |
+
+## 5. Controls (`this.controls`)
+Keyboard: arrows + WASD; `action1` = Space/Z/J; `action2` = X/K/Shift; P/Esc pause (shell handles it).
+Touch: the shell's on-screen pad feeds the same actions. Swipe scheme: a swipe = one-frame `justDown(<dir>)` and `controls.swipe`.
+`isDown(a)` · `justDown(a)` (one frame, never misses short taps) · `justUp(a)` · `axis()` → `{ x: -1|0|1, y: -1|0|1 }`.
+Pointer games: `obj.setInteractive().on('pointerdown', ...)` or `this.input.on('pointerdown', (p) => use(p.worldX, p.worldY))`.
+
+## 6. Effects (`this.fx`) — the only place for preFX/postFX/tint
+| Call | Use |
+|---|---|
+| `fx.burst(x, y, { color: 0xffd166, count: 16, speed: [80, 260], lifespan: 500, size: 6 })` | pickups, deaths, impacts (pooled per colour; half on low quality) |
+| `fx.trail(obj, { color, length })` → `.stop()` | fast movers (off on low) |
+| `fx.glow(obj, { color, strength })` → `.stop()` | power-ups (WebGL preFX; Canvas halo; off on low) |
+| `fx.shake(0.006, 120)` · `fx.flash(80, 0xffffff)` · `fx.hitStop(60)` | hits (all respect Settings → Reduced motion) |
+| `fx.popText(x, y, '+10', { color: '#ffe08a', size: 24 })` | floating score (pooled) |
+| `fx.squash(obj, { x: 1.2, y: 0.8, ms: 90 })` · `fx.pulse(obj)` · `fx.fadeIn(obj)` · `fx.fadeOut(obj, 200, destroy?)` | juice |
+Colour = pre-coloured textures. Never `setTint`, `preFX`, `postFX` in game code (R6).
+
+## 7. Sound (`this.sfx`) — synthesized, no files
+`sfx.play('jump' | 'collect' | 'hit' | 'shoot' | 'explosion' | 'powerUp' | 'click' | 'win' | 'gameOver' | 'levelUp')`
+`sfx.tone({ freq: 440, type: 'square', duration: 0.1, slideTo: 880, volume: 0.3, attack, release, delay })`
+`sfx.noise({ duration: 0.2, filter: 'lowpass', freq: 1200, slideTo: 200, volume: 0.3 })`
+`const stop = sfx.sequence([{ freq: 523, beats: 0.5 }, { freq: null, beats: 0.5 }], { bpm: 120, type: 'triangle', volume: 0.08, loop: true })` → call `stop()` in `onShutdown()`.
+Audio unlocks on the first tap/key; Sound/Music/mute are player settings (shell). `gameOver`/`levelComplete` already play a sound.
+
+## 8. Art (`import * as art from '@/game/core/art'`, call in Boot `onPreload`)
+| Call | |
+|---|---|
+| `art.fromGraphics(this, 'ship', 64, 48, (g) => g.fillStyle(0x7cf).fillTriangle(0, 48, 32, 0, 64, 48))` | vector shapes |
+| `art.fromCanvas(this, 'orb', 32, 32, (ctx) => { /* Canvas 2D */ })` | gradients, text, paths |
+| `art.fromSVG(this, 'card-AS', svgString, 88, 124)` | SVG markup (only the SVG namespace URL allowed) |
+| `art.fromPixels(this, 'hero', ['..kk..', '.kssk.'], { k: '#111', s: '#fc9' }, 4)` | pixel art ('.' transparent) |
+| `art.spritesheetFromPixels(this, 'hero-run', [frameA, frameB], palette, 4)` | frames 0..n-1 → `anims.generateFrameNumbers` |
+| `art.gradientTexture(this, 'sky', this.W, this.H, ['#123', '#456'])` · `art.starfield(this, 'stars', w, h, 200, this.rng)` | backgrounds |
+No image/audio/font files, no `http(s)://` (R1).
+
+## 9. Tuning — every gameplay number in `data/tuning.ts`
+`src/game/data/tuning.ts` exports **exactly one** const object; scenes and entities read from it:
+```ts
+export const TUNING = { gravity: 1300, player: { speed: 300, jumpVelocity: 640 }, spawn: { everyMs: 900 }, score: { coin: 10 } } as const;
+```
+Speeds, gravity, spawn rates, timings (cooldowns, tween/effect durations), scoring, lives → TUNING. `check:game` errors if the file is missing or not a single exported object, or if no scene/entity imports it, and **warns** on numeric literals assigned to speed/gravity/spawn/delay/duration/score-like names or passed to `setVelocity*`, `setGravity*`, `setAcceleration*`, `setDrag*`, `setBounce*`, `delayedCall`. Layout pixels and colours may stay inline.
+
+## 10. EventBus (`@/game/core/EventBus`) — you rarely need it directly
+game → shell: `ready {renderer}` · `stat {key,value}` · `game-over {score,won,stats}` · `level-complete {level,score,stats}` · `dialog {id,speaker?,text,choices?}` · `toast {text}` · `quality-changed 'high'|'low'`
+shell → game: `start-game` · `restart-game` · `next-level` · `toggle-pause boolean` · `toggle-mute boolean` · `dialog-choice {id,choiceId?}` · `touch-input {action,down}` · `set-mode 'daily'|'endless'`
+Use the BaseScene helpers (`stat`, `gameOver`, `levelComplete`, `dialog`, `listen`). Toast: `EventBus.emit('toast', { text: 'Combo x5!' })`.
+
+## 11. Hard rules (checked)
+1. No external URLs (except `http://www.w3.org/2000/svg`), no asset files — generate art, synthesize sound. (R1)
+2. Phaser only inside `src/game/`; `game.config.ts` (and its imports) never import phaser. (R2)
+3. No `@/lib/db`, `@/lib/auth`, `fetch(`, `XMLHttpRequest`, `WebSocket` in game code (online add-ons come through core later). (R3)
+4. Scene classes extend `BaseScene`, use hooks only. (R4) Unique keys, Boot first, `startScene` exists. (R5)
+5. `this.rng`, never `Math.random()`. No `preFX`/`postFX`/`setTint`. (R6)
+6. In `onUpdate`: no `this.add.*`, `this.physics.add.*`, `this.matter.add.*`, `this.make.*`, `this.text(`, `new …`, `this.tweens.add(`. (R7)
+7. Something calls `gameOver`/`levelComplete`; every `hud` key gets a `this.stat('<key>', …)`. (R8)
+8. Config validates (R9); locked files untouched (R10); tuning file (R11); pointers via worldX/worldY (R12).
+
+## 12. Performance rules
+- Create everything in `onCreate`; **pool** bullets/enemies/particles (`group.get()`, `disableBody(true, true)`), never destroy/create per frame.
+- No allocation inside `onUpdate` (objects, arrays, closures, tweens). Reuse vectors.
+- Non-physics motion is dt-based: `obj.x += TUNING.speed * dt / 1000`.
+- Merge static colliders (one body per horizontal run of tiles), keep particles modest, prefer one texture per sprite type.
+- Respect `this.quality === 'low'`: fewer spawns/particles, no glow/trails (fx already does this).
+
+## 13. Feel checklist (every game)
+- [ ] Every player action has feedback **in the same frame**: a sound + a visual (squash, burst, flash, popText).
+- [ ] Hits: `fx.shake` + `fx.hitStop` (+ `flash` for player damage). Deaths/explosions: `burst` + `explosion`/`hit` sound.
+- [ ] Pickups: `fx.burst` + `fx.popText('+N')` + `collect`. Jumps and landings: `fx.squash` (+ dust burst on hard landings).
+- [ ] Platformers: coyote time + jump buffer + variable jump height. Grid games: tween moves (~90 ms) and buffer one input.
+- [ ] Nothing ever waits for `click`/`pointerup` when `pointerdown`/`justDown` will do. No input debouncing.
+- [ ] A start, a goal and a clear lose/win condition; score that rewards skill (streaks, time bonus, par).
+- [ ] The screen is never completely still while playing (idle animation, ambient motion).
+
+## 14. Commands
+`pnpm game:use <platformer|grid-puzzle|card-golf>` · `pnpm check:game` (+ tsc) · `pnpm smoke --profile all` · `pnpm lock:foundation` (after intended foundation edits) · `pnpm typecheck` · `pnpm lint` · `pnpm build`.
+
+## 15. Decisions and deviations (for maintainers)
+**Sharpness — approach B.** Spike at DPR 2 (Playwright `deviceScaleFactor: 2`, 1280 px window): A (logical canvas + `Text.setResolution`) is visibly soft — the canvas backing store is 1×, so even resolution-2 text is upscaled by the browser. B is crisp for text, live Graphics and generated textures. Making B invisible needed: (1) `core/camera.ts` — the main camera zooms around its top-left (Phaser zooms around the centre, which made `scrollX` read −640 at rest and shifted `scrollFactor(0)` objects); follow/bounds/deadzone/centerOn/worldView re-implemented for that. (2) `art.applyHiDpi` — textures rasterised at renderScale× get frames re-mapped to logical size with UVs over the hi-res pixels. (3) Canvas renderer uses renderScale 1 (software path can't afford 4× pixels). (4) `fx.shake` divides intensity by renderScale² (Phaser's shake grows with canvas width × zoom²). Pointer `x/y` stay canvas pixels (Phaser hit-testing depends on them) → R12.
+**Refresh rate.** No 120 Hz screen was available (MacBook Liquid Retina, 60 Hz) — not visually verified. Arcade's default fixed step is 60 Hz, which judders on 120 Hz displays (0/1/2 steps per frame). `main.ts` measures the display rate with rAF (snapped to 60/75/90/100/120/144/165/240) and calls `world.setFPS(hz)` so there is one physics step per frame; BaseScene applies it to every new arcade world.
+**Deviations from the spec code.**
+- `import * as Phaser from 'phaser'` instead of the default import (no default export in `phaser.esm.js`).
+- `game.loop.sleeping` doesn't exist in 3.90 → `!game.loop.running`.
+- `ready` is emitted by BaseScene when the **Boot** scene finishes `create` (Phaser's `Core.Events.READY` does fire, but before Boot's async SVG loads finish, so Play could start with missing textures).
+- Registry values are set in `callbacks.preBoot` (they must exist before Boot runs).
+- `PhaserGame.tsx` uses `next/dynamic(() => import('@/game/core/GameCanvas'))` instead of `import('@/game/core/main')`: with a plain dynamic import, Turbopack Fast Refresh rebuilt scene modules but never re-ran `startGame`, so edits didn't show until a reload (and Turbopack exposes no `module.hot` to ESM). `GameCanvas.tsx` imports `startGame` statically and lists it as an effect dependency → each edit destroys the old game and boots a new one in the same element. `startGame` also destroys any previous instance (`window.__TP_GAME__`) so there is always exactly one canvas.
+- Shell → game extras: `set-mode` (Daily/Endless) and `status` (mirrors the shell state into `__GAME_DEBUG__`). `GameOverPayload` gains `rank/isBest/at` (filled by BaseScene after saving) so the overlay can highlight this run.
+- `levelComplete` on the last level (`level >= levels`) becomes `gameOver({ won: true })`; with `levels: 1` the shell skips the level overlay.
+- `storage.clear()` added (Settings → Reset my local data). `core/settings.ts` added (sound/music/quality/reduced-motion store shared by shell, sound, quality monitor and fx).
+- `fromSVG` base64-encodes and writes non-ASCII as XML character references (Phaser's loader `atob`s every data URI and reads it as Latin-1).
+- Grid-puzzle undo: **Z/Space/J (action1) or the ↶ button**; restart level: **X/K/Shift (action2) or the ⟲ button** — buttons are Phaser images so swipe/touch players can use them.
+- Card golf: an idle "breathing" highlight on the play pile keeps the table alive (and satisfies the smoke "canvas changes" check).
