@@ -27,7 +27,7 @@ export interface Probe {
 }
 
 declare global {
-  interface Window { __CC__?: { ready: boolean; renderScale: number; step: (name: string) => Promise<Probe>; pointerWorld: () => { x: number; y: number }; debug: () => unknown } }
+  interface Window { __CC__?: { ready: boolean; renderScale: number; step: (name: string) => Promise<Probe>; pointerWorld: () => { x: number; y: number }; sizes: () => Record<string, number | null> } }
 }
 
 export class CameraConformanceScene extends Phaser.Scene {
@@ -97,9 +97,41 @@ export class CameraConformanceScene extends Phaser.Scene {
       renderScale: this.s,
       step: (name) => this.step(name),
       pointerWorld: () => ({ x: this.input.activePointer.worldX, y: this.input.activePointer.worldY }),
-      debug: () => this.cameras.cameras.map((c) => ({ name: c.name, hi: (c as unknown as { __hiDpi?: number }).__hiDpi ?? 0, w: c.width, zx: (c as unknown as { _zoomX: number })._zoomX, addPatched: String(this.cameras.add).includes('installHiDpiCamera') })),
+      sizes: () => this.sizes(),
     };
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => { delete window.__CC__; });
+  }
+
+  /** Size-like APIs a game might read, for check-game R13 (which return canvas px at renderScale 2?). */
+  private sizes(): Record<string, number | null> {
+    const cam = this.cameras.main;
+    const mini = this.minimap;
+    const g = this.game;
+    const sys = this.sys as Phaser.Scenes.Systems & { canvas?: HTMLCanvasElement };
+    const n = (v: unknown) => (typeof v === 'number' ? Math.round(v * 100) / 100 : null);
+    return {
+      'cameras.main.x': n(cam.x), 'cameras.main.y': n(cam.y),
+      'cameras.main.width': n(cam.width), 'cameras.main.height': n(cam.height),
+      'cameras.main.displayWidth': n(cam.displayWidth), 'cameras.main.displayHeight': n(cam.displayHeight),
+      'cameras.main.centerX': n(cam.centerX), 'cameras.main.centerY': n(cam.centerY),
+      'cameras.main.worldView.width': n(cam.worldView.width), 'cameras.main.midPoint.x': n(cam.midPoint.x),
+      'cameras.main.zoom': n(cam.zoom),
+      'minimap.x': n(mini.x), 'minimap.width': n(mini.width), 'minimap.displayWidth': n(mini.displayWidth), 'minimap.centerX': n(mini.centerX),
+      'scale.width': n(this.scale.width), 'scale.height': n(this.scale.height),
+      'scale.gameSize.width': n(this.scale.gameSize.width), 'scale.baseSize.width': n(this.scale.baseSize.width),
+      'scale.displaySize.width': n(this.scale.displaySize.width), 'scale.canvasBounds.width': n(this.scale.canvasBounds.width),
+      'scale.displayScale.x': n(this.scale.displayScale.x), 'scale.zoom': n(this.scale.zoom),
+      'game.config.width': n(Number(g.config.width)), 'game.config.height': n(Number(g.config.height)),
+      'sys.game.config.width': n(Number(this.sys.game.config.width)),
+      'game.canvas.width': n(g.canvas.width), 'game.canvas.height': n(g.canvas.height),
+      'sys.canvas.width': n(sys.canvas?.width), 'sys.canvas.height': n(sys.canvas?.height),
+      'game.renderer.width': n(g.renderer.width), 'game.renderer.height': n(g.renderer.height),
+      'sys.renderer.width': n(this.sys.renderer.width),
+      'physics(world bounds) n/a': null,
+      'input.activePointer.x (after move to logical 100)': (() => { this.input.activePointer.position.set(100 * this.s, 0); return n(this.input.activePointer.x); })(),
+      'input.activePointer.worldX': (() => { this.input.hitTestPointer(this.input.activePointer); return n(this.input.activePointer.worldX - cam.scrollX); })(),
+      'cameras.main.getBounds().width': n(cam.getBounds().width),
+    };
   }
 
   private frames(n: number): Promise<void> {

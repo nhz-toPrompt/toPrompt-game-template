@@ -53,7 +53,13 @@ export const gameConfig = defineGame({
   `getWorldPoint`, `setScrollFactor(0)` UI, particles, hit-testing, and extra cameras —
   `this.cameras.add(x, y, w, h).setZoom(0.1)` takes logical units (minimaps work).
 - **Pointers: read `pointer.worldX / pointer.worldY`.** `pointer.x / .y / downX` are canvas pixels (check rule R12).
-- Reading `camera.x / y / width / height` returns canvas pixels; change them with `setViewport / setPosition / setSize`.
+- **Sizes: use `this.W / this.H`.** These return canvas pixels at renderScale 2 (measured) and are errors (R13):
+  `camera.x / y / width / height / centerX / centerY` (any camera), `this.scale.width / height / gameSize / baseSize /
+  displayScale`, `game.config.width / height`, `game.canvas.width / height`, `this.sys.canvas.*`, `renderer.width / height`.
+  Common fixes: screen size → `this.W`, `this.H` · screen centre → `this.W / 2`, `this.H / 2` (or a `setScrollFactor(0)`
+  object there) · what the camera looks at → `camera.worldView` / `camera.midPoint` · move/resize a camera →
+  `setViewport(x, y, w, h)` in logical units. Safe (logical): `camera.displayWidth / displayHeight`, `worldView`,
+  `midPoint`, `zoom`, `getBounds()`, `pointer.worldX / worldY`.
 - Use `this.text(...)` for text (crisp). `art.*` textures are rasterised at renderScale and display at logical size;
   they work as Tilemap tilesets (`map.addTilesetImage('tiles', 'tiles', 64, 64, 0, 0)`). Not as TileSprite fills.
 
@@ -149,7 +155,8 @@ Use the BaseScene helpers (`stat`, `gameOver`, `levelComplete`, `dialog`, `liste
 5. `this.rng`, never `Math.random()`. No `preFX`/`postFX`/`setTint`. (R6)
 6. In `onUpdate`: no `this.add.*`, `this.physics.add.*`, `this.matter.add.*`, `this.make.*`, `this.text(`, `new …`, `this.tweens.add(`. (R7)
 7. Something calls `gameOver`/`levelComplete`; every `hud` key gets a `this.stat('<key>', …)`. (R8)
-8. Config validates (R9); locked files untouched (R10); tuning file (R11); pointers via worldX/worldY (R12).
+8. Config validates (R9); locked files untouched (R10); tuning file (R11); pointers via worldX/worldY (R12);
+   sizes via `this.W / this.H`, never camera/scale/config/canvas/renderer sizes (R13).
 
 ## 12. Performance rules
 - Create everything in `onCreate`; **pool** bullets/enemies/particles (`group.get()`, `disableBody(true, true)`), never destroy/create per frame.
@@ -191,4 +198,6 @@ intended foundation edits) · `pnpm dev:resilient` · `pnpm typecheck` · `pnpm 
   `cpu6x` smoke profile escalates particles (3000 → 6000 → 9000 → 12000 → 18000, sprites fixed at 400) until the
   automatic downgrade fires, and reports every level it tried.
 - Dev harnesses (`/dev-harness/camera`, `/dev-harness/stress`) live in `src/game/core/dev/` and 404 in production.
+- `startGame` refuses to run on any Phaser other than 3.90.0: `core/camera.ts` (camera/CameraManager/Tileset patches)
+  ports 3.90 internals. After an upgrade: update the patches, run `pnpm test:camera`, then bump the pinned version.
 - Turbopack's persistent dev cache is opt-in (`TP_TURBO_DEV_CACHE=1`); `pnpm dev:resilient` restarts after its panic.

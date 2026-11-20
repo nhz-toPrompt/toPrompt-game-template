@@ -26,7 +26,18 @@ export interface StartOptions {
   config?: Partial<GameConfig>;
 }
 
+/** core/camera.ts ports Phaser 3.90.0 internals (Camera.preRender, CameraManager, Tileset UVs). */
+export const SUPPORTED_PHASER = '3.90.0';
+
 export function startGame(parent: HTMLElement, opts: StartOptions = {}): { game: Phaser.Game; destroy: () => void } {
+  if (Phaser.VERSION !== SUPPORTED_PHASER) {
+    throw new Error(
+      `[game] Phaser ${Phaser.VERSION} is installed but this foundation is pinned to Phaser ${SUPPORTED_PHASER}. ` +
+      'core/camera.ts (hi-DPI cameras: a port of Camera.preRender plus CameraManager.add/fromJSON/onResize patches) and ' +
+      `the Tileset.setImage patch are tied to ${SUPPORTED_PHASER} internals. Pin "phaser": "${SUPPORTED_PHASER}" again, ` +
+      'or update core/camera.ts for the new version and re-verify with `pnpm test:camera` before changing SUPPORTED_PHASER.',
+    );
+  }
   // Exactly one game per page, whatever React or HMR do.
   window.__TP_GAME__?.destroy();
   installHiDpiPatches();

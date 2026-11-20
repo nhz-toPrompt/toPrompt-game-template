@@ -17,6 +17,9 @@
  *  R11 tuning: data/tuning.ts exports one const object, scenes/entities import it; warn on
  *      numeric literals for speed/gravity/spawn/timing/score values in scenes and entities
  *  R12 pointers are read with worldX/worldY, not x/y (canvas is rendered at renderScale)
+ *  R13 no size/position APIs that return canvas px at renderScale 2 (measured with /dev-harness/camera):
+ *      camera x/y/width/height/centerX/centerY, scale.width/height/gameSize/baseSize/displayScale,
+ *      game.config.width/height, game.canvas.width/height, sys.canvas.*, renderer.width/height
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -108,7 +111,35 @@ const exampleRoots = existsSync(join(ROOT, 'examples'))
 const roots = [gameRoot, ...exampleRoots];
 const gameFiles = (root: string) => walk(root).filter((f) => !f.startsWith(join(gameRoot, 'core') + '/'));
 
-// ── per-file rules (R1, R3, R6, R7, R12) ─────────────────────────────────────
+// ── R13: APIs measured to return canvas px at renderScale 2 (logical at 1) ───────────────────────────
+// Verified by probing /dev-harness/camera at ?renderScale=1 vs 2. NOT included because they stay logical:
+// camera.displayWidth/displayHeight, worldView, midPoint, zoom, getBounds(); scale.displaySize/canvasBounds are
+// CSS px (independent of renderScale).
+const CAMERA_NAME = /^(cam|cams|camera|cameras|minimap|mini|map|\w*Cam|\w*Camera)$/;
+const CANVAS_PX: Array<{ re: RegExp; fix: string }> = [
+  { re: /\.cameras\.(main|cameras\[[^\]]+\]|getCamera\([^)]*\))\.(width|height|x|y|centerX|centerY)$/, fix: 'screen size → this.W / this.H, screen centre → this.W / 2, world centre → camera.midPoint, viewport → setViewport(x, y, w, h) in logical units' },
+  { re: /(^|\.)scale\.(width|height)$/, fix: 'this.W / this.H' },
+  { re: /(^|\.)scale\.(gameSize|baseSize)(\.\w+)?$/, fix: 'this.W / this.H' },
+  { re: /(^|\.)scale\.displayScale(\.\w+)?$/, fix: 'pointer.worldX / worldY are already logical' },
+  { re: /(^|\.)game\.config\.(width|height)$/, fix: 'this.W / this.H' },
+  { re: /(^|\.)game\.canvas\.(width|height)$/, fix: 'this.W / this.H' },
+  { re: /(^|\.)sys\.canvas\.\w+$/, fix: 'this.W / this.H' },
+  { re: /(^|\.)renderer\.(width|height)$/, fix: 'this.W / this.H' },
+];
+const CAMERA_PROPS = new Set(['width', 'height', 'x', 'y', 'centerX', 'centerY']);
+
+function canvasPxRead(sf: ts.SourceFile, n: ts.PropertyAccessExpression): string | null {
+  const text = n.getText(sf).replace(/\s+/g, '').replace(/[?!]\./g, '.');
+  for (const { re, fix } of CANVAS_PX) if (re.test(text)) return fix;
+  // A variable/property that is a camera: cam.width, this.minimap.x, mainCam.centerX …
+  const base = n.expression.getText(sf).split('.').pop() ?? '';
+  if (CAMERA_PROPS.has(n.name.text) && CAMERA_NAME.test(base)) {
+    return 'screen size → this.W / this.H, screen centre → this.W / 2, world centre → camera.midPoint, viewport → setViewport(x, y, w, h) in logical units';
+  }
+  return null;
+}
+
+// ── per-file rules (R1, R3, R6, R7, R12, R13) ──────────────────────────────────
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const UPDATE_FORBIDDEN: Array<[RegExp, string]> = [
   [/^this\.add\./, 'this.add.*'],
@@ -150,6 +181,11 @@ function checkFile(file: string) {
       if (['preFX', 'postFX', 'setTint', 'setTintFill'].includes(n.name.text)) {
         err('R6', file, lineOf(sf, n.getStart()), `${n.name.text} is only allowed in core/fx.ts — use this.fx.* and pre-coloured textures`);
       }
+      // R13 (report the outermost matching access only: scale.gameSize.width, not also scale.gameSize)
+      const parent = n.parent;
+      const outerMatches = ts.isPropertyAccessExpression(parent) && parent.expression === n && canvasPxRead(sf, parent);
+      const fix = outerMatches ? null : canvasPxRead(sf, n);
+      if (fix) err('R13', file, lineOf(sf, n.getStart()), `${n.getText(sf)} is in canvas px at renderScale 2 — use this.W / this.H (logical size); fix: ${fix}`);
       // R12
       if (/^(pointer|ptr|activePointer)$/i.test(n.expression.getText(sf).split('.').pop() ?? '') && ['x', 'y', 'downX', 'downY', 'upX', 'upY', 'prevPosition', 'position'].includes(n.name.text)) {
         err('R12', file, lineOf(sf, n.getStart()), `${n.getText(sf)} is in canvas pixels — use pointer.worldX / pointer.worldY`);
