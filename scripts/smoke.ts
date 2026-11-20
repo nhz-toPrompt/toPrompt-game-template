@@ -144,7 +144,12 @@ function inputLoop(page: Page, scheme: Scheme, rng: Rng): { stop: () => Promise<
           }
           await sleep(rng.int(140, 380));
         } else if (scheme === 'none') {
-          await sleep(300);
+          // Dialogue-driven games: pick a random choice when one is offered, otherwise advance with Space.
+          const choices = page.locator('.game-root [role=dialog] button');
+          const n = await choices.count();
+          if (n > 0) await choices.nth(rng.int(0, n - 1)).click({ timeout: 1000 });
+          else await page.keyboard.press('Space');
+          await sleep(rng.int(250, 600));
         } else {
           // Keyboard schemes: walk (biased right so side-scrollers progress), jump, act.
           const dir = rng.chance(0.75) ? 'ArrowRight' : 'ArrowLeft';

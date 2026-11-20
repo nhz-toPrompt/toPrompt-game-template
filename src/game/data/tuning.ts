@@ -1,47 +1,10 @@
-/**
- * Every gameplay number lives here (speeds, gravity, timings, scoring). Scenes and entities read from TUNING.
- */
+/** Every gameplay number lives here. */
 export const TUNING = {
-  gravity: 1300,
-  tile: 48,
-  player: {
-    runSpeed: 300,
-    groundAccel: 2600,
-    airAccel: 1700,
-    jumpVelocity: 640,
-    /** Velocity multiplier when jump is released early (variable jump height). */
-    jumpCut: 0.45,
-    maxFallSpeed: 900,
-    coyoteMs: 100,
-    jumpBufferMs: 130,
-    invulnMs: 1300,
-    knockbackX: 260,
-    knockbackY: 380,
-    stompBounce: 480,
-    hearts: 3,
-    body: { width: 28, height: 44 },
-  },
-  enemy: {
-    speed: 70,
-    body: { width: 40, height: 28 },
-  },
-  camera: { lerp: 0.14, deadzoneWidth: 120, deadzoneHeight: 140 },
-  score: { coin: 10, stomp: 50, levelClear: 250, timeBonusPerSecondLeft: 5, parSeconds: 60 },
-  feel: {
-    hitStopMs: 70,
-    stompHitStopMs: 45,
-    shake: 0.008,
-    landSquashMinFall: 260,
-    landDustLifespan: 260,
-    coinBurstLifespan: 380,
-    stompBurstLifespan: 420,
-    hurtBurstLifespan: 400,
-    flagBurstLifespan: 700,
-    hurtBlinkMs: 90,
-    squishMs: 220,
-  },
-  anim: { coinFps: 8, runFrameMs: 110, slimeFrameMs: 260 },
-  music: { bpm: 132, volume: 0.07 },
-  /** Fall this far below the bottom of the screen = lose a heart. */
-  fallMargin: 96,
+  courageMax: 5,
+  fadeMs: 350,
+  score: { good: 1000, bittersweet: 500, lost: 100, perCourage: 100, helpedMaro: 150, lensTip: 150 },
+  ambient: { waveSpeed: 40, waveAmp: 6, bobMs: 1600, cloudSpeed: 10, fireflyCount: 26, rainHigh: 4, rainLow: 1, beamSpeed: 0.0012, crystalPulseMs: 1300,
+    harborRain: { driftSpeed: -120, lifespanMs: 1100 }, stormRain: { driftSpeed: -200, lifespanMs: 900 }, thunderEveryMs: 4200, shipSailMs: 2600 },
+  feel: { speakerPulse: 1.08, choiceBurst: 10, rewardBurst: 18, burstLifespan: 450, lampBurstLifespan: 700 },
+  music: { volume: 0.05 },
 } as const;

@@ -293,7 +293,9 @@ async function checkRoot(root: string) {
     const users = files.filter((f) => /\/(scenes|entities)\//.test(f) && staticImports(parse(f)).some((i) => resolveSpec(f, i.spec) === tuningFile));
     if (users.length === 0) err('R11', tuningFile, 1, 'no scene or entity imports data/tuning.ts');
   }
-  const TUNABLE = /(speed|velocity|vel|gravity|spawn|interval|delay|cooldown|rate|accel|jump|drag|friction|bounce|lifespan|timer|timeout|duration|score|points|reward|damage|health|hp|lives|hearts)$/i;
+  const TUNABLE_WORDS = new Set(['speed', 'velocity', 'vel', 'gravity', 'spawn', 'interval', 'delay', 'cooldown', 'rate', 'accel', 'acceleration', 'jump', 'drag', 'friction', 'bounce', 'lifespan', 'timer', 'timeout', 'duration', 'score', 'points', 'reward', 'damage', 'health', 'hp', 'lives', 'hearts']);
+  // Whole words of camelCase / snake_case names: frameRate → [frame, rate] matches, crate does not.
+  const TUNABLE = { test: (name: string) => name.replace(/([a-z0-9])([A-Z])/g, '$1 $2').split(/[\s_\-]+/).some((w) => TUNABLE_WORDS.has(w.toLowerCase())) };
   const TUNABLE_CALLS = /^(setVelocity[XY]?|setGravity[XY]?|setAcceleration[XY]?|setDrag[XY]?|setMaxVelocity|setBounce[XY]?|setFriction[XY]?|delayedCall)$/;
   for (const file of files.filter((f) => /\/(scenes|entities)\//.test(f))) {
     const sf = parse(file);

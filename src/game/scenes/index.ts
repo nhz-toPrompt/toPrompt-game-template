@@ -1,5 +1,7 @@
 import { BootScene } from './BootScene';
-import { GameScene } from './GameScene';
+import { CaveScene } from './CaveScene';
+import { ForestScene } from './ForestScene';
+import { HarborScene } from './HarborScene';
+import { LighthouseScene } from './LighthouseScene';
 
-/** Boot first (key 'Boot'), then gameplay scenes. */
-export const scenes = [BootScene, GameScene];
+export const scenes = [BootScene, HarborScene, ForestScene, CaveScene, LighthouseScene];

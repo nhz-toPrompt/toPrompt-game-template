@@ -12,7 +12,8 @@
     "check:game": "tsx scripts/check-game.ts",
     "smoke": "tsx scripts/smoke.ts",
     "lock:foundation": "tsx scripts/lock-foundation.ts",
-    "test:camera": "tsx scripts/test-camera.ts"
+    "test:camera": "tsx scripts/test-camera.ts",
+    "dev:resilient": "node scripts/dev-resilient.mjs"
   },
   "dependencies": {
     "@base-ui/react": "1.6.0",

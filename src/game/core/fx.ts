@@ -34,6 +34,7 @@ export class Fx {
   private halos: Array<{ img: Phaser.GameObjects.Image; target: GlowTarget | null }> = [];
   private trails = new Set<Phaser.GameObjects.Particles.ParticleEmitter>();
   private squashes = new WeakMap<object, { tween: Phaser.Tweens.Tween; sx: number; sy: number }>();
+  private pulses = new WeakMap<object, { tween: Phaser.Tweens.Tween; sx: number; sy: number }>();
   private freezeUntil = 0;
   private freezeTimer: Phaser.Time.TimerEvent | null = null;
   private pausedTweens = false;
@@ -245,14 +246,19 @@ export class Fx {
     this.squashes.set(obj, { tween, sx, sy });
   }
 
+  /** Scale pulse relative to the resting scale. Only replaces a previous pulse (other tweens keep running). */
   pulse(obj: Phaser.GameObjects.GameObject & Phaser.GameObjects.Components.Transform, amount = 1.12, ms = 140): Phaser.Tweens.Tween {
-    const sx = obj.scaleX;
-    const sy = obj.scaleY;
-    this.scene.tweens.killTweensOf(obj);
-    return this.scene.tweens.add({
+    const prev = this.pulses.get(obj);
+    let sx = obj.scaleX;
+    let sy = obj.scaleY;
+    if (prev) { prev.tween.stop(); sx = prev.sx; sy = prev.sy; obj.setScale(sx, sy); }
+    const tween = this.scene.tweens.add({
       targets: obj, scaleX: sx * amount, scaleY: sy * amount, duration: ms / 2, yoyo: true, ease: 'Sine.easeInOut',
-      onComplete: () => obj.setScale(sx, sy),
+      onComplete: () => { obj.setScale(sx, sy); this.pulses.delete(obj); },
+      onStop: () => { this.pulses.delete(obj); },
     });
+    this.pulses.set(obj, { tween, sx, sy });
+    return tween;
   }
 
   fadeIn(obj: Phaser.GameObjects.GameObject & Phaser.GameObjects.Components.AlphaSingle, ms = 200): Phaser.Tweens.Tween {

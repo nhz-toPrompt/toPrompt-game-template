@@ -112,7 +112,8 @@ export abstract class BaseScene extends Phaser.Scene {
     this._fx?.destroy();
     this.events.off(Phaser.Scenes.Events.SHUTDOWN, this._cleanup, this);
     this.events.off(Phaser.Scenes.Events.DESTROY, this._cleanup, this);
-    this.onShutdown();
+    // Physics/input plugins have already shut down here (they remove their own listeners).
+    try { this.onShutdown(); } catch (err) { console.error(`[${this.scene.key}] onShutdown failed`, err); }
   }
 
   // ── helpers ──
