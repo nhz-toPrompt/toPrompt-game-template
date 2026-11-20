@@ -76,15 +76,69 @@
     @apply border-border outline-ring/50;
   }
 
-  html {
-    scroll-behavior: smooth;
-  }
-
   body {
     @apply bg-background text-foreground;
-    background-image:
-      radial-gradient(circle at top, color-mix(in oklch, var(--primary) 12%, transparent), transparent 28%),
-      linear-gradient(to bottom, color-mix(in oklch, var(--background) 92%, white), var(--background));
-    min-height: 100vh;
   }
+}
+
+/* ── Game: no browser behaviour (no scroll, selection, zoom, long-press menu, tap highlight) ── */
+html,
+body {
+  overflow: hidden;
+  overscroll-behavior: none;
+  height: 100%;
+}
+
+body {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+}
+
+.game-canvas-host,
+.game-canvas-host canvas {
+  touch-action: none;
+  outline: none;
+}
+
+.game-canvas-host canvas {
+  display: block;
+}
+
+/* System font stacks for theme.font (no web-font downloads). */
+.game-font-sans {
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+.game-font-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+}
+.game-font-rounded {
+  font-family: ui-rounded, "SF Pro Rounded", "Hiragino Maru Gothic ProN", "Arial Rounded MT Bold", Quicksand, system-ui, sans-serif;
+}
+.game-font-pixel {
+  font-family: "Press Start 2P", "Silkscreen", ui-monospace, Menlo, Consolas, monospace;
+  letter-spacing: 0.02em;
+}
+
+.game-root {
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.game-root button {
+  touch-action: manipulation;
+}
+
+/* Touch control pad buttons: pressed state is driven by data-pressed. */
+.touch-btn {
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.touch-btn[data-pressed="true"] {
+  transform: scale(0.92);
+  background-color: color-mix(in oklch, var(--primary) 55%, transparent);
 }

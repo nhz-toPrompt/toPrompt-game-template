@@ -46,7 +46,7 @@ export async function GET(req: NextRequest) {
     const uptime = process.uptime();
     const memory = process.memoryUsage();
 
-    const healthData: any = {
+    const healthData: Record<string, unknown> = {
       status: 'ok',
       phase: state.phase,
       timestamp: Date.now(),
@@ -72,7 +72,7 @@ export async function GET(req: NextRequest) {
         try {
           const logData = fs.readFileSync('/tmp/sandbox-startup.log', 'utf-8');
           healthData.logs = logData.split('\n').slice(-50); // Last 50 lines
-        } catch (e) {
+        } catch {
           healthData.logs = ['Failed to read logs'];
         }
       } else {

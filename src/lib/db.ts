@@ -1,22 +1,23 @@
 import mongoose from 'mongoose';
 
-const MONGODB_URI = process.env.MONGODB_URI!;
-if (!MONGODB_URI) throw new Error('MONGODB_URI environment variable is not set');
+type MongooseCache = { conn: typeof mongoose | null; promise: Promise<typeof mongoose> | null };
+const globalWithCache = globalThis as typeof globalThis & { mongoose?: MongooseCache };
 
-let cached = (global as any).mongoose as {
-  conn: typeof mongoose | null;
-  promise: Promise<typeof mongoose> | null;
-};
+const cached: MongooseCache = (globalWithCache.mongoose ??= { conn: null, promise: null });
 
-if (!cached) {
-  cached = (global as any).mongoose = { conn: null, promise: null };
-}
-
+/** Importing this file never throws; the env check happens on first connect. */
 export async function connectDB() {
   if (cached.conn) return cached.conn;
+  const uri = process.env.MONGODB_URI;
+  if (!uri) throw new Error('MONGODB_URI environment variable is not set');
   if (!cached.promise) {
-    cached.promise = mongoose.connect(MONGODB_URI).then((m) => m);
+    cached.promise = mongoose.connect(uri).then((m) => m);
   }
-  cached.conn = await cached.promise;
+  try {
+    cached.conn = await cached.promise;
+  } catch (err) {
+    cached.promise = null; // allow a retry after a failed connect
+    throw err;
+  }
   return cached.conn;
 }

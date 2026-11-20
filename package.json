@@ -1,12 +1,17 @@
 {
-  "name": "to_prompt_web_sandbox_template",
+  "name": "toprompt-game-template",
   "version": "0.1.0",
   "private": true,
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit",
+    "game:use": "tsx scripts/use-example.ts",
+    "check:game": "tsx scripts/check-game.ts",
+    "smoke": "tsx scripts/smoke.ts",
+    "lock:foundation": "tsx scripts/lock-foundation.ts"
   },
   "dependencies": {
     "@base-ui/react": "1.6.0",

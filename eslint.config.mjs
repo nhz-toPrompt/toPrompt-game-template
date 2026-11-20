@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Vendored shadcn/ui components: never edited by hand, not linted.
+    "src/components/ui/**",
   ]),
 ]);
 
