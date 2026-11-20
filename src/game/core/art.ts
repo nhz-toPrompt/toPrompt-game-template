@@ -91,7 +91,10 @@ export function fromSVG(scene: Phaser.Scene, key: string, svg: string, w: number
   if (scene.textures.exists(key)) return;
   const s = texScale(scene, w, h);
   const markup = svg.includes('xmlns=') ? svg : svg.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"');
-  const url = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(markup);
+  // Phaser's loader base64-decodes every data: URI and reads it as Latin-1 text, so non-ASCII characters
+  // (♠ ♥ é …) are written as XML character references and the result is pure-ASCII base64.
+  const ascii = markup.replace(/[^\x00-\x7f]/gu, (c) => `&#x${c.codePointAt(0)!.toString(16)};`);
+  const url = 'data:image/svg+xml;base64,' + btoa(ascii);
   scene.load.once(`filecomplete-svg-${key}`, () => applyHiDpi(scene.textures.get(key), s));
   scene.load.svg(key, url, { width: Math.ceil(w * s), height: Math.ceil(h * s) });
 }

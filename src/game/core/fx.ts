@@ -257,12 +257,12 @@ export class Fx {
     });
   }
 
-  fadeIn(obj: Phaser.GameObjects.GameObject & Phaser.GameObjects.Components.Alpha, ms = 200): Phaser.Tweens.Tween {
+  fadeIn(obj: Phaser.GameObjects.GameObject & Phaser.GameObjects.Components.AlphaSingle, ms = 200): Phaser.Tweens.Tween {
     obj.setAlpha(0);
     return this.scene.tweens.add({ targets: obj, alpha: 1, duration: ms, ease: 'Cubic.easeOut' });
   }
 
-  fadeOut(obj: Phaser.GameObjects.GameObject & Phaser.GameObjects.Components.Alpha, ms = 200, destroy = false): Phaser.Tweens.Tween {
+  fadeOut(obj: Phaser.GameObjects.GameObject & Phaser.GameObjects.Components.AlphaSingle, ms = 200, destroy = false): Phaser.Tweens.Tween {
     return this.scene.tweens.add({
       targets: obj, alpha: 0, duration: ms, ease: 'Cubic.easeIn',
       onComplete: () => { if (destroy) obj.destroy(); },
