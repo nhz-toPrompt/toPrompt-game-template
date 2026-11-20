@@ -47,11 +47,15 @@ export const gameConfig = defineGame({
 ## 3. Coordinates and sharpness (approach B — read this)
 
 - All game code uses **logical units**: `this.W × this.H` = 1280×720 or 720×1280. Physics, cameras, tweens, text: logical.
-- The canvas is rendered at `renderScale` × logical (min(devicePixelRatio, 2) on WebGL, 1 on Canvas) and the main camera is zoomed to match. It behaves like an unzoomed camera: `scrollX/Y` = top-left in world units, `setScrollFactor(0)` objects sit at screen coordinates, `startFollow`, `setBounds`, `setDeadzone`, `centerOn`, `worldView` all work normally.
+- The canvas is rendered at `renderScale` × logical (min(devicePixelRatio, 2) on WebGL, 1 on Canvas). Every camera is
+  patched to run **exactly like stock Phaser 3.90 at logical size** (verified by `pnpm test:camera`): scroll, zoom,
+  `zoomTo`, `pan`, `shake`, `flash`, `fade`, `startFollow`, `setBounds`, `setDeadzone`, `centerOn`, `worldView`,
+  `getWorldPoint`, `setScrollFactor(0)` UI, particles, hit-testing, and extra cameras —
+  `this.cameras.add(x, y, w, h).setZoom(0.1)` takes logical units (minimaps work).
 - **Pointers: read `pointer.worldX / pointer.worldY`.** `pointer.x / .y / downX` are canvas pixels (check rule R12).
-- Don't call `setZoom`/`zoomTo`/`setRotation` on the main camera (zoom is reserved for renderScale). Don't add extra cameras.
-- Use `this.text(...)` for text (crisp at renderScale). Use `art.*` for textures (rasterised at renderScale, displayed at logical size).
-- `art.*` textures must not be used as Tilemap tilesets or TileSprite fills (those read raw pixels) — build levels from Images + merged static bodies (see the platformer).
+- Reading `camera.x / y / width / height` returns canvas pixels; change them with `setViewport / setPosition / setSize`.
+- Use `this.text(...)` for text (crisp). `art.*` textures are rasterised at renderScale and display at logical size;
+  they work as Tilemap tilesets (`map.addTilesetImage('tiles', 'tiles', 64, 64, 0, 0)`). Not as TileSprite fills.
 
 ## 4. Scenes: hooks, never lifecycle methods
 
@@ -67,6 +71,9 @@ export class GameScene extends BaseScene {
 }
 ```
 Never define `init`, `preload`, `create`, `update` (R4). `onUpdate` stops after `gameOver`/`levelComplete` and during `hitStop`.
+`onShutdown` runs **after** Phaser's physics/input plugins have shut down (they drop their own listeners) — only stop
+your own things there (music loops, timers you made outside the scene); guard plugin access with `?.`.
+Shared base classes for several scenes are fine (`class LocationScene extends BaseScene`, `class Harbor extends LocationScene`).
 `data` = `{ level, score }` when started by the shell or by `next-level`.
 
 ### BaseScene API
@@ -87,6 +94,9 @@ Never define `init`, `preload`, `create`, `update` (R4). `onUpdate` stops after 
 ## 5. Controls (`this.controls`)
 Keyboard: arrows + WASD; `action1` = Space/Z/J; `action2` = X/K/Shift; P/Esc pause (shell handles it).
 Touch: the shell's on-screen pad feeds the same actions. Swipe scheme: a swipe = one-frame `justDown(<dir>)` and `controls.swipe`.
+Story games: `controls.scheme: 'none'` and drive everything with `await this.dialog({ speaker, text, choices })` (Space/tap advances).
+Matter games: `this.matter.add.image(x, y, key, undefined, { density, friction, shape })`; to throw/drag a body, create it
+dynamic, `setStatic(true)` while held, `setStatic(false)` + `setVelocity()` on release (Matter can't un-static a body born static).
 `isDown(a)` · `justDown(a)` (one frame, never misses short taps) · `justUp(a)` · `axis()` → `{ x: -1|0|1, y: -1|0|1 }`.
 Pointer games: `obj.setInteractive().on('pointerdown', ...)` or `this.input.on('pointerdown', (p) => use(p.worldX, p.worldY))`.
 
@@ -158,10 +168,12 @@ Use the BaseScene helpers (`stat`, `gameOver`, `levelComplete`, `dialog`, `liste
 - [ ] The screen is never completely still while playing (idle animation, ambient motion).
 
 ## 14. Commands
-`pnpm game:use <platformer|grid-puzzle|card-golf>` · `pnpm check:game` (+ tsc) · `pnpm smoke --profile all` · `pnpm lock:foundation` (after intended foundation edits) · `pnpm typecheck` · `pnpm lint` · `pnpm build`.
+`pnpm game:use <platformer|grid-puzzle|card-golf|physics-stack|story-short>` · `pnpm check:game` (+ tsc) ·
+`pnpm smoke --profile all` · `pnpm smoke --profile cpu6x` · `pnpm test:camera` · `pnpm lock:foundation` (after
+intended foundation edits) · `pnpm dev:resilient` · `pnpm typecheck` · `pnpm lint` · `pnpm build`.
 
 ## 15. Decisions and deviations (for maintainers)
-**Sharpness — approach B.** Spike at DPR 2 (Playwright `deviceScaleFactor: 2`, 1280 px window): A (logical canvas + `Text.setResolution`) is visibly soft — the canvas backing store is 1×, so even resolution-2 text is upscaled by the browser. B is crisp for text, live Graphics and generated textures. Making B invisible needed: (1) `core/camera.ts` — the main camera zooms around its top-left (Phaser zooms around the centre, which made `scrollX` read −640 at rest and shifted `scrollFactor(0)` objects); follow/bounds/deadzone/centerOn/worldView re-implemented for that. (2) `art.applyHiDpi` — textures rasterised at renderScale× get frames re-mapped to logical size with UVs over the hi-res pixels. (3) Canvas renderer uses renderScale 1 (software path can't afford 4× pixels). (4) `fx.shake` divides intensity by renderScale² (Phaser's shake grows with canvas width × zoom²). Pointer `x/y` stay canvas pixels (Phaser hit-testing depends on them) → R12.
+**Sharpness — approach B.** Spike at DPR 2 (Playwright `deviceScaleFactor: 2`, 1280 px window): A (logical canvas + `Text.setResolution`) is visibly soft — the canvas backing store is 1×, so even resolution-2 text is upscaled by the browser. B is crisp for text, live Graphics and generated textures. Making B invisible: (1) `core/camera.ts` patches every camera (via `CameraManager.add`, incl. boot/restart and minimaps) so all camera maths is the stock 3.90 code evaluated at logical size with a logical zoom, and only the final view matrix carries renderScale; shake intensity is rescaled; Phaser's own resize/boot paths (`fromJSON`, `onResize`) pass canvas px and are left unscaled. (2) `art.applyHiDpi` re-maps hi-res texture frames to logical size; `Tileset.setImage` gets a logical-size texture view so hi-DPI tilesets sample correctly. (3) Canvas renderer uses renderScale 1. Pointer `x/y` stay canvas pixels (Phaser hit-testing depends on them) → R12. **`pnpm test:camera`** runs `/dev-harness/camera` at renderScale 1 (unpatched = stock) and 2 and compares 10 scenarios (follow+scroll, bounds at both corners, zoomTo, pan, setZoom, minimap viewport+zoom, fade, flash): 117 points × getWorldPoint / hit-test (sprite, container + child, text, scrollFactor(0) UI) / pointer.worldX/Y / tile index, 121 pixel samples, culled-tile counts, particle counts, camera + minimap state, plus real-mouse probes — fails on any mismatch > 1 logical px (it does: disabling the tileset fix → 617 mismatches).
 **Refresh rate.** No 120 Hz screen was available (MacBook Liquid Retina, 60 Hz) — not visually verified. Arcade's default fixed step is 60 Hz, which judders on 120 Hz displays (0/1/2 steps per frame). `main.ts` measures the display rate with rAF (snapped to 60/75/90/100/120/144/165/240) and calls `world.setFPS(hz)` so there is one physics step per frame; BaseScene applies it to every new arcade world.
 **Deviations from the spec code.**
 - `import * as Phaser from 'phaser'` instead of the default import (no default export in `phaser.esm.js`).
@@ -175,3 +187,8 @@ Use the BaseScene helpers (`stat`, `gameOver`, `levelComplete`, `dialog`, `liste
 - `fromSVG` base64-encodes and writes non-ASCII as XML character references (Phaser's loader `atob`s every data URI and reads it as Latin-1).
 - Grid-puzzle undo: **Z/Space/J (action1) or the ↶ button**; restart level: **X/K/Shift (action2) or the ⟲ button** — buttons are Phaser images so swipe/touch players can use them.
 - Card golf: an idle "breathing" highlight on the play pile keeps the table alive (and satisfies the smoke "canvas changes" check).
+- Quality/stress: at the spec load (3000 particles + 400 sprites) an M-series Mac holds 60 fps even at CPU ×6, so the
+  `cpu6x` smoke profile escalates particles (3000 → 6000 → 9000 → 12000 → 18000, sprites fixed at 400) until the
+  automatic downgrade fires, and reports every level it tried.
+- Dev harnesses (`/dev-harness/camera`, `/dev-harness/stress`) live in `src/game/core/dev/` and 404 in production.
+- Turbopack's persistent dev cache is opt-in (`TP_TURBO_DEV_CACHE=1`); `pnpm dev:resilient` restarts after its panic.

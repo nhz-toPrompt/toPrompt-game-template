@@ -19,6 +19,7 @@ export function DialogOverlay({ dialog, onChoose }: { dialog: DialogPayload; onC
       <div
         role="dialog"
         aria-label={dialog.speaker ?? 'Dialog'}
+        data-testid="story-dialog"
         className="w-full max-w-2xl rounded-xl border border-foreground/10 bg-card/92 p-4 shadow-2xl backdrop-blur"
         onPointerDown={() => { if (!hasChoices) onChoose(); }}
       >
@@ -27,7 +28,7 @@ export function DialogOverlay({ dialog, onChoose }: { dialog: DialogPayload; onC
         {hasChoices ? (
           <div className="mt-3 flex flex-wrap gap-2">
             {dialog.choices!.map((c, i) => (
-              <Button key={c.id} variant={i === 0 ? 'default' : 'outline'} onClick={() => onChoose(c.id)} autoFocus={i === 0}>
+              <Button key={c.id} data-testid="dialog-choice" variant={i === 0 ? 'default' : 'outline'} onClick={() => onChoose(c.id)} autoFocus={i === 0}>
                 {c.label}
               </Button>
             ))}

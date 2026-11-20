@@ -82,7 +82,8 @@ async function stopSamplerRaw(page: Page): Promise<number[]> {
 }
 async function stopSampler(page: Page, skipMs: number): Promise<number[]> {
   return page.evaluate((skip) => {
-    const w = window as unknown as { __SMOKE__: { t: number[]; run: boolean } };
+    const w = window as unknown as { __SMOKE__?: { t: number[]; run: boolean } };
+    if (!w.__SMOKE__) throw new Error('the page reloaded during measurement (frame sampler lost)');
     w.__SMOKE__.run = false;
     const t = w.__SMOKE__.t;
     const start = (t[0] ?? 0) + skip;
@@ -144,9 +145,11 @@ function inputLoop(page: Page, scheme: Scheme, rng: Rng): { stop: () => Promise<
           }
           await sleep(rng.int(140, 380));
         } else if (scheme === 'none') {
-          // Dialogue-driven games: pick a random choice when one is offered, otherwise advance with Space.
-          const choices = page.locator('.game-root [role=dialog] button');
-          const n = await choices.count();
+          // Dialogue-driven games: pick a random story choice when one is offered, otherwise advance with Space.
+          // Only the story dialog is touched (never the game-over / settings overlays).
+          const status = await page.evaluate(() => window.__GAME_DEBUG__?.status);
+          const choices = page.getByTestId('dialog-choice');
+          const n = status === 'playing' ? await choices.count() : 0;
           if (n > 0) await choices.nth(rng.int(0, n - 1)).click({ timeout: 1000 });
           else await page.keyboard.press('Space');
           await sleep(rng.int(250, 600));
@@ -325,9 +328,11 @@ async function runProfile(url: string, profile: ProfileName, seconds: number, se
         dbg = await readDbg(page);
       }
       if (dbg.status === 'gameover') {
+        await sleep(400); // let the game-over overlay mount before restarting
         await page.keyboard.press('Space');
         checks.restartWorks = (await waitStatus(page, 'playing')) && (await readDbg(page)).canvases === 1;
         dbg = await readDbg(page);
+        if (!checks.restartWorks) warnings.push(`restart: status after Space = ${dbg.status}, canvases = ${dbg.canvases}`);
       }
       checks.noErrors = errors.length === 0;
     }
@@ -389,9 +394,19 @@ async function main() {
   mkdirSync(artifacts, { recursive: true });
   const results: ProfileResult[] = [];
   try {
-    if (!args.baseline) {
-      // Warm the dev server's compile cache so the first profile doesn't measure compilation.
-      await fetch(url).catch(() => {});
+    if (!args.baseline && !(args.profiles.length === 1 && args.profiles[0] === 'cpu6x')) {
+      // Warm-up: load the game once (all lazy chunks compiled) so the first profile measures the game,
+      // not Turbopack compiling — a first-load compile can trigger a full page reload mid-measurement.
+      const b = await chromium.launch({ headless: true });
+      try {
+        const p = await b.newPage();
+        await p.addInitScript({ content: 'window.__name = window.__name || ((f) => f);' });
+        await p.goto(url, { timeout: 120_000 });
+        await p.waitForFunction(() => window.__GAME_DEBUG__?.status === 'menu', null, { timeout: 120_000 }).catch(() => {});
+        await sleep(1500);
+      } finally {
+        await b.close();
+      }
     }
     for (const p of args.profiles) {
       console.log(`▶ ${p}${args.baseline ? ' (baseline)' : ''} — ${url}`);

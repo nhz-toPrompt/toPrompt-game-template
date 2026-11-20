@@ -20,6 +20,9 @@ Next.js 16 + React 19 + Tailwind 4 + shadcn/ui shell, **Phaser 3.90** game, ever
 | `pnpm check:game` | Static checks R1–R12 over `src/game` and every example, plus `tsc --noEmit` (`--no-typecheck` to skip) |
 | `pnpm smoke [--profile normal\|cpu4x\|nogpu\|all] [--seconds 10] [--url …] [--out smoke-report.json]` | Playwright runtime + smoothness test; starts `next dev` itself when no `--url` |
 | `pnpm smoke --url https://orbital-eat.base44.app --profile normal --baseline` | Frame-timing baseline → `baseline-orbital-eat.json` |
+| `pnpm smoke --profile cpu6x` | Foundation stress test: `/dev-harness/stress` at CPU ×6 — quality must auto-downgrade and stay ≥ 30 fps |
+| `pnpm test:camera` | Camera conformance: hi-DPI cameras at renderScale 2 vs stock Phaser at 1 (fails on > 1 logical px) |
+| `pnpm dev:resilient` | `next dev` that auto-recovers from the Turbopack persistent-cache panic |
 | `pnpm lock:foundation` | Re-hash the locked files after an intended foundation change |
 | `pnpm typecheck` / `pnpm lint` | |
 
@@ -33,10 +36,11 @@ report only), `nogpu` (headless `--disable-gpu` — must fall back to the Canvas
 src/app/                 layout (viewport, error bridge), page (<GameShell/>), globals.css      LOCKED
 src/components/game/     PhaserGame, GameShell, Hud, TouchControls, overlays/*, hooks           LOCKED
 src/game/core/           main, BaseScene, camera, controls, art, fx, soundSynth, storage,        LOCKED
-                         settings, rng, quality, renderer, debug, EventBus, types, configSchema, GameCanvas
+                         settings, rng, quality, renderer, debug, EventBus, types, configSchema, GameCanvas,
+                         dev/ (camera conformance + stress harnesses, served at /dev-harness/* in dev only)
 src/game/game.config.ts  + scenes/ entities/ data/ art/                                          EDITABLE (AI)
-examples/                platformer · grid-puzzle · card-golf (reference games, few-shot examples)
-scripts/                 use-example · check-game · smoke · lock-foundation
+examples/                platformer · grid-puzzle · card-golf · physics-stack · story-short (reference games)
+scripts/                 use-example · check-game · smoke · test-camera · lock-foundation · dev-resilient
 ```
 
 ## Examples
@@ -46,6 +50,8 @@ scripts/                 use-example · check-game · smoke · lock-foundation
 | `platformer` (default) | action, Arcade, `dpad+1`, landscape | 2 tile-array levels, camera follow, pixel art, coins/slimes/spikes/flag, coyote time + jump buffer |
 | `grid-puzzle` | grid, no physics, `swipe`, portrait | Sokoban, 3 BFS-verified levels, 90 ms tweens, undo/restart, input buffering |
 | `card-golf` | pointer, no physics, `pointer`, portrait | Golf solitaire with SVG cards, seeded deal (Daily/Endless), streak scoring |
+| `physics-stack` | physics, Matter, `pointer`, landscape | Drag-and-throw stones to topple idols off 3 towers, impact sounds/dust, settle detection |
+| `story-short` | story, no physics, `none`, landscape | "The Lantern Keeper": ~5 min branching dialogue over 4 location scenes, items/courage, 4 endings |
 
 ### Adding an example
 1. Create `examples/<name>/` with `game.config.ts`, `scenes/index.ts` (Boot first), and `data/tuning.ts`
