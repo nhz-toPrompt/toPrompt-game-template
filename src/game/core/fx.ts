@@ -149,7 +149,9 @@ export class Fx {
   // ── camera ─────────────────────────────────────────────────────────────
   shake(intensity = 0.006, ms = 120): void {
     if (this.reduced) return;
-    this.scene.cameras.main.shake(ms, intensity, true);
+    // Phaser's shake scales with canvas width × zoom²; divide so the shake is the same in logical units.
+    const s = renderScaleOf(this.scene);
+    this.scene.cameras.main.shake(ms, intensity / (s * s), true);
   }
 
   flash(ms = 80, color = 0xffffff): void {

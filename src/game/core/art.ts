@@ -36,7 +36,7 @@ export function applyHiDpi(texture: Phaser.Textures.Texture, s: number): void {
   const data = (texture.customData ??= {}) as Record<string, unknown>;
   if (data.__hiDpi) return;
   data.__hiDpi = s;
-  for (const name of [...texture.getFrameNames(true), '__BASE']) {
+  for (const name of texture.getFrameNames(true)) { // includes '__BASE'
     const f = (texture.frames as Record<string, Phaser.Textures.Frame | undefined>)[name];
     if (!f) continue;
     const { cutX: cx, cutY: cy, cutWidth: cw, cutHeight: ch } = f;

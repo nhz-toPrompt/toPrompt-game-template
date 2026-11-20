@@ -11,6 +11,7 @@
 import * as Phaser from 'phaser';
 import { gameConfig } from '../game.config';
 import { gameSize } from './configSchema';
+import { installHiDpiCamera } from './camera';
 import { Controls } from './controls';
 import { EventBus } from './EventBus';
 import { Fx } from './fx';
@@ -75,11 +76,7 @@ export abstract class BaseScene extends Phaser.Scene {
 
   create(data?: SceneData): void {
     const s = (this.registry.get('renderScale') as number) || 1;
-    const cam = this.cameras.main;
-    if (s !== 1) {
-      cam.setZoom(s);
-      cam.centerOn(this.W / 2, this.H / 2);
-    }
+    if (s !== 1) installHiDpiCamera(this.cameras.main, s);
     if (gameConfig.physics.engine === 'arcade' && this.physics?.world) {
       this.physics.world.setBounds(0, 0, this.W, this.H);
       const hz = this.registry.get('refreshRate') as number | undefined;

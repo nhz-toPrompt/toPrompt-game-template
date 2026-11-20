@@ -1,4 +1,5 @@
 import { BootScene } from './BootScene';
-import { MainScene } from './MainScene';
+import { GameScene } from './GameScene';
 
-export const scenes = [BootScene, MainScene];
+/** Boot first (key 'Boot'), then gameplay scenes. */
+export const scenes = [BootScene, GameScene];
