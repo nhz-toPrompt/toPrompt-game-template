@@ -1,0 +1,27 @@
+{
+  "at": "2026-11-20T10:39:42.967Z",
+  "url": "https://orbital-eat.base44.app",
+  "game": "orbital-eat (baseline)",
+  "seconds": 6,
+  "results": [
+    {
+      "profile": "normal",
+      "frames": 359,
+      "avgFps": 59.99,
+      "medianMs": 16.7,
+      "p95Ms": 17.4,
+      "p99Ms": 17.6,
+      "maxMs": 17.7,
+      "over25": 0,
+      "over50": 0,
+      "renderer": null,
+      "quality": null,
+      "errors": [
+        "console.error: Failed to load resource: the server responded with a status of 401 ()"
+      ],
+      "checks": {},
+      "pass": true,
+      "warnings": []
+    }
+  ]
+}

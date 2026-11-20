@@ -23,7 +23,7 @@
     "src/game/core/camera.ts": "d9866a7431736e35be73b7fcb24f77669bb2114091286d2d537e135c8c459196",
     "src/game/core/configSchema.ts": "d2120b4bdd609ef4a15ca025ea08a38aed1cfe25e83692efc0a6eb76f999005c",
     "src/game/core/controls.ts": "3b61fb79e1e1abf710fc3c4284a39b5b2028d4e2e61f75c8cf62f8f6f2bb4fcf",
-    "src/game/core/debug.ts": "cf56eb2c3d0758f4cdf54f66d5c35b0d296f18762a0f2cd3e94d73f3db498aee",
+    "src/game/core/debug.ts": "85b217f0a358fd7e7d99ce534fc6828704276a52eb8e7d560bb5eea573752c6b",
     "src/game/core/fx.ts": "688b255558656b6f26dbed72b18dd1583fd0114257ec92f021eaa9546e69b701",
     "src/game/core/main.ts": "2302a1b1a111d0a738d00bf79aaea8bd45a2df7c5ec866ebb691a5ef334b1b9f",
     "src/game/core/quality.ts": "c1fc3a3a17b68a9ee42013ae60c39ca1776f50918bd0afb9cc0fe3fbb398a0e1",

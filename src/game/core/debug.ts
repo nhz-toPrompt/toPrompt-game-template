@@ -4,8 +4,11 @@
 import type * as Phaser from 'phaser';
 import { EventBus } from './EventBus';
 import type { GameStatus, Quality, RendererKind } from './types';
+import { gameConfig } from '../game.config';
 
 export interface GameDebug {
+  game: string;
+  scheme: string;
   renderer: RendererKind;
   quality: Quality;
   renderScale: number;
@@ -23,6 +26,8 @@ declare global {
 
 export function installDebug(game: Phaser.Game): () => void {
   const dbg: GameDebug = {
+    game: gameConfig.id,
+    scheme: gameConfig.controls.scheme,
     renderer: game.registry.get('renderer'),
     quality: game.registry.get('quality'),
     renderScale: game.registry.get('renderScale'),
