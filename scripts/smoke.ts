@@ -9,12 +9,12 @@
  *   cpu4x   normal + CDP CPU throttling ×4      report only (target avg ≥ 50 fps; warns when under)
  *   nogpu   headless, --disable-gpu, DPR 1      pass: renderer 'canvas', avg ≥ 30 fps, ≤ 5 frames > 50 ms
  */
-import { spawn, type ChildProcess } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { chromium, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import { createRng, type Rng } from '../src/game/core/rng';
+import { startDev, stopDev } from './dev-server';
 
 type ProfileName = 'normal' | 'cpu4x' | 'nogpu';
 const ROOT = resolve(__dirname, '..');
@@ -37,38 +37,6 @@ function parseArgs(): Args {
     baseline,
     seed: Number(get('--seed') ?? 1234),
   };
-}
-
-// ── dev server ───────────────────────────────────────────────────────────────
-function freePort(): Promise<number> {
-  return new Promise((res, rej) => {
-    const s = createServer();
-    s.listen(0, () => { const p = (s.address() as { port: number }).port; s.close(() => res(p)); });
-    s.on('error', rej);
-  });
-}
-
-async function startDev(): Promise<{ url: string; proc: ChildProcess }> {
-  const port = await freePort();
-  const proc = spawn('pnpm', ['exec', 'next', 'dev', '--port', String(port)], { cwd: ROOT, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
-  let log = '';
-  proc.stdout?.on('data', (d) => { log += d; });
-  proc.stderr?.on('data', (d) => { log += d; });
-  const url = `http://localhost:${port}`;
-  const t0 = Date.now();
-  while (Date.now() - t0 < 120_000) {
-    if (proc.exitCode !== null) throw new Error(`next dev exited:\n${log}`);
-    try {
-      const r = await fetch(url);
-      if (r.ok) return { url, proc };
-    } catch { /* not up yet */ }
-    await new Promise((r) => setTimeout(r, 500));
-  }
-  throw new Error(`next dev did not start in time:\n${log}`);
-}
-
-function stopDev(proc: ChildProcess) {
-  try { if (proc.pid) process.kill(-proc.pid, 'SIGTERM'); } catch { /* already gone */ }
 }
 
 // ── page helpers ────────────────────────────────────────────────────────────

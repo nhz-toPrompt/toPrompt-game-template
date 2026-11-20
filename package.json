@@ -11,7 +11,8 @@
     "game:use": "tsx scripts/use-example.ts",
     "check:game": "tsx scripts/check-game.ts",
     "smoke": "tsx scripts/smoke.ts",
-    "lock:foundation": "tsx scripts/lock-foundation.ts"
+    "lock:foundation": "tsx scripts/lock-foundation.ts",
+    "test:camera": "tsx scripts/test-camera.ts"
   },
   "dependencies": {
     "@base-ui/react": "1.6.0",

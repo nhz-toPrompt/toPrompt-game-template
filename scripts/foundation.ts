@@ -11,6 +11,7 @@ export const LOCKED_PATHS = [
   'src/app/layout.tsx',
   'src/app/page.tsx',
   'src/app/globals.css',
+  'src/app/dev-harness',
   'src/components/game',
   'src/game/core',
 ];

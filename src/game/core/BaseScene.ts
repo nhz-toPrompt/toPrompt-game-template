@@ -5,13 +5,12 @@
  *   onInit(data) · onPreload() · onCreate(data) · onUpdate(time, dt) · onShutdown()
  *
  * Coordinates: always logical units (this.W × this.H = 1280×720 or 720×1280). The canvas is rendered at
- * renderScale × that size and the main camera is zoomed to match (sharp on Retina). Read pointers with
+ * renderScale × that size; cameras are patched to behave exactly like stock Phaser at logical size. Read pointers with
  * pointer.worldX / pointer.worldY — never pointer.x / pointer.y (those are canvas pixels).
  */
 import * as Phaser from 'phaser';
 import { gameConfig } from '../game.config';
 import { gameSize } from './configSchema';
-import { installHiDpiCamera } from './camera';
 import { Controls } from './controls';
 import { EventBus } from './EventBus';
 import { Fx } from './fx';
@@ -75,8 +74,7 @@ export abstract class BaseScene extends Phaser.Scene {
   }
 
   create(data?: SceneData): void {
-    const s = (this.registry.get('renderScale') as number) || 1;
-    if (s !== 1) installHiDpiCamera(this.cameras.main, s);
+    // The main camera is already hi-DPI (core/camera.ts patches every CameraManager.add).
     if (gameConfig.physics.engine === 'arcade' && this.physics?.world) {
       this.physics.world.setBounds(0, 0, this.W, this.H);
       const hz = this.registry.get('refreshRate') as number | undefined;

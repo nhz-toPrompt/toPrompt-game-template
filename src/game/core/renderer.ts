@@ -26,6 +26,9 @@ export function detectRenderer(): RendererKind {
  * backing store is not affordable without a GPU.
  */
 export function computeRenderScale(renderer: RendererKind): number {
+  // ?renderScale=1|2 forces a value (dev/test aid, e.g. pnpm test:camera compares 2 against 1).
+  const forced = typeof window !== 'undefined' ? Number(new URLSearchParams(window.location.search).get('renderScale')) : NaN;
+  if (forced === 1 || forced === 1.5 || forced === 2) return forced;
   if (renderer === 'canvas') return 1;
   const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
   return Math.max(1, Math.min(dpr, 2));

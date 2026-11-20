@@ -4,8 +4,9 @@
  */
 import * as Phaser from 'phaser';
 import { gameConfig } from '../game.config';
-import { scenes } from '../scenes';
-import { gameSize } from './configSchema';
+import { scenes as gameScenes } from '../scenes';
+import { installHiDpiPatches } from './camera';
+import { gameSize, type GameConfig } from './configSchema';
 import { computeRenderScale, detectRenderer, measureRefreshRate } from './renderer';
 import { EventBus } from './EventBus';
 import { startQualityMonitor } from './quality';
@@ -18,10 +19,19 @@ declare global {
   interface Window { __TP_GAME__?: Instance }
 }
 
-export function startGame(parent: HTMLElement): { game: Phaser.Game; destroy: () => void } {
+export interface StartOptions {
+  /** Dev harnesses only: run these scenes instead of src/game/scenes (the first one auto-starts). */
+  scenes?: Phaser.Types.Scenes.SceneType[];
+  /** Dev harnesses only: override parts of game.config (e.g. physics). */
+  config?: Partial<GameConfig>;
+}
+
+export function startGame(parent: HTMLElement, opts: StartOptions = {}): { game: Phaser.Game; destroy: () => void } {
   // Exactly one game per page, whatever React or HMR do.
   window.__TP_GAME__?.destroy();
-  const cfg = gameConfig;
+  installHiDpiPatches();
+  const cfg: GameConfig = { ...gameConfig, ...opts.config };
+  const scenes = opts.scenes ?? gameScenes;
   const { width, height } = gameSize(cfg);
   const renderer = detectRenderer();
   const renderScale = computeRenderScale(renderer);
@@ -36,7 +46,7 @@ export function startGame(parent: HTMLElement): { game: Phaser.Game; destroy: ()
   const game = new Phaser.Game({
     type: renderer === 'canvas' ? Phaser.CANVAS : Phaser.AUTO,
     parent,
-    // Sharpness approach B: the canvas is logical × renderScale; BaseScene zooms the main camera to match.
+    // Sharpness approach B: the canvas is logical × renderScale; cameras are patched in core/camera.ts.
     width: Math.round(width * renderScale),
     height: Math.round(height * renderScale),
     backgroundColor: cfg.theme.background,
