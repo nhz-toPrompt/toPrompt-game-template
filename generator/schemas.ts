@@ -1,0 +1,126 @@
+/**
+ * Typed contracts between generator steps (zod v4 → JSON Schema for tool use).
+ * When ported, these become the LangGraph state annotation fields for the GAME graph.
+ */
+import { z } from 'zod/v4';
+
+export const STYLES = ['action', 'physics', 'grid', 'pointer', 'story'] as const;
+export const ADDONS = ['leaderboard', 'daily', 'cloudSave', 'accounts'] as const;
+export const ACTIONS = ['left', 'right', 'up', 'down', 'action1', 'action2', 'pause'] as const;
+
+// ── ① Triage ─────────────────────────────────────────────────────────────────
+export const TriageQuestion = z.object({
+  id: z.string().describe('short id, e.g. "q1"'),
+  question: z.string(),
+  options: z.array(z.string()).min(2).max(5),
+  default: z.string().describe('must be one of options'),
+});
+
+export const TriageResult = z.object({
+  supported: z.boolean(),
+  reason: z.string().optional().describe('when not supported: why, in one sentence'),
+  offer: z.string().optional().describe('when not supported: the closest single-player 2D version'),
+  style: z.enum(STYLES),
+  clarity: z.enum(['clear', 'vague']),
+  questions: z.array(TriageQuestion).max(3),
+  addons: z.array(z.enum(ADDONS)),
+});
+export type TriageResult = z.infer<typeof TriageResult>;
+
+// ── ② Game plan ───────────────────────────────────────────────────────────────
+const Hex = z.string().regex(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/);
+
+/** Mirrors core/configSchema.ts GameConfigSchema (zod v3); ③ re-validates with the real defineGame. */
+export const PlanConfig = z.object({
+  id: z.string().regex(/^[a-z0-9-]+$/),
+  title: z.string().min(1),
+  tagline: z.string(),
+  style: z.enum(STYLES),
+  orientation: z.enum(['landscape', 'portrait']),
+  pixelArt: z.boolean(),
+  physics: z.union([
+    z.object({ engine: z.literal('arcade'), gravityY: z.number() }),
+    z.object({ engine: z.literal('matter'), gravityY: z.number() }),
+    z.object({ engine: z.literal('none') }),
+  ]),
+  controls: z.object({
+    scheme: z.enum(['dpad', 'dpad+1', 'dpad+2', 'pointer', 'swipe', 'none']),
+    hint: z.string(),
+    touchHint: z.string(),
+  }),
+  hud: z.array(z.object({
+    key: z.string().min(1),
+    label: z.string(),
+    format: z.enum(['number', 'time', 'hearts', 'bar', 'text']),
+    max: z.number().positive().optional(),
+  })).max(6),
+  startScene: z.string().min(1),
+  levels: z.number().int().min(1),
+  theme: z.object({ background: Hex, primary: Hex, accent: Hex, text: Hex, font: z.enum(['sans', 'mono', 'rounded', 'pixel']) }),
+  features: z.object({ localLeaderboard: z.boolean(), dailyChallenge: z.boolean() }),
+  addons: z.array(z.enum(ADDONS)),
+});
+export type PlanConfig = z.infer<typeof PlanConfig>;
+
+export const PlanFile = z.object({
+  path: z.string().describe('relative to src/game/, e.g. "scenes/GameScene.ts"'),
+  purpose: z.string(),
+  exports: z.array(z.string()),
+});
+
+export const GamePlan = z.object({
+  config: PlanConfig,
+  design: z.object({
+    coreLoop: z.string(),
+    entities: z.array(z.object({ name: z.string(), role: z.string(), behaviour: z.string() })),
+    content: z.object({
+      levels: z.array(z.object({ n: z.number().int().min(1), name: z.string(), goal: z.string(), layout: z.string() })),
+      endless: z.string().optional().describe('rules for endless games (no hand-made levels)'),
+    }),
+    scoring: z.string(),
+    difficulty: z.string(),
+    feel: z.array(z.object({ moment: z.string(), fx: z.string(), sound: z.string() })),
+    art: z.object({
+      style: z.string(),
+      sprites: z.array(z.object({ key: z.string(), method: z.enum(['fromGraphics', 'fromSVG', 'fromPixels', 'spritesheetFromPixels', 'fromCanvas', 'gradientTexture', 'starfield']), description: z.string() })),
+    }),
+  }),
+  scenes: z.array(z.object({ key: z.string(), file: z.string(), role: z.string() })).min(2),
+  files: z.array(PlanFile).min(3),
+  choices: z.array(z.string()).describe('decisions the AI made that the user did not specify, plain English'),
+  solutionsRequired: z.boolean(),
+});
+export type GamePlan = z.infer<typeof GamePlan>;
+
+// ── ④/⑥ File writes ───────────────────────────────────────────────────────────
+export const FileWrite = z.object({
+  path: z.string().describe('relative to src/game/, e.g. "entities/Player.ts"'),
+  content: z.string(),
+});
+export type FileWrite = z.infer<typeof FileWrite>;
+export const WriteFiles = z.object({ files: z.array(FileWrite).min(1) });
+export type WriteFiles = z.infer<typeof WriteFiles>;
+
+// ── ⑤ Checks ──────────────────────────────────────────────────────────────────
+export const CheckError = z.object({
+  file: z.string(),
+  line: z.number(),
+  rule: z.string().describe('check-game rule (R1…R14) or TS error code (TS2304…)'),
+  message: z.string(),
+});
+export type CheckError = z.infer<typeof CheckError>;
+
+// ── Level solutions (src/game/data/solutions.ts) ─────────────────────────────
+export const SolutionStep = z.union([
+  z.object({ at: z.number(), action: z.enum(ACTIONS), down: z.boolean() }),
+  z.object({ at: z.number(), pointer: z.object({ x: z.number(), y: z.number(), kind: z.enum(['down', 'move', 'up']) }) }),
+  z.object({ at: z.number(), choice: z.string() }),
+]);
+export type SolutionStep = z.infer<typeof SolutionStep>;
+
+/** JSON Schema for a tool's input_schema (strips the $schema key the API doesn't need). */
+export function toolSchema(schema: z.ZodType): Record<string, unknown> {
+  const js = z.toJSONSchema(schema, { target: 'draft-7' }) as Record<string, unknown>;
+  delete js.$schema;
+  return js;
+}

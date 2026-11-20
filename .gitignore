@@ -46,3 +46,7 @@ next-env.d.ts
 /test-results
 /smoke-artifacts
 smoke-report.json
+
+# game generator
+/runs
+.env.generator

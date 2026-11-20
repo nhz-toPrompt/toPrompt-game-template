@@ -13,9 +13,11 @@
     "smoke": "tsx scripts/smoke.ts",
     "lock:foundation": "tsx scripts/lock-foundation.ts",
     "test:camera": "tsx scripts/test-camera.ts",
-    "dev:resilient": "node scripts/dev-resilient.mjs"
+    "dev:resilient": "node scripts/dev-resilient.mjs",
+    "gen:llm-check": "tsx generator/llm-check.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "1.11.0",
     "@base-ui/react": "1.6.0",
     "@hookform/resolvers": "3.10.0",
     "@radix-ui/react-alert-dialog": "1.1.21",
