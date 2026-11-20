@@ -46,6 +46,6 @@ export class BootScene extends BaseScene {
   }
 
   protected onCreate(): void {
-    this.anims.create({ key: 'coin-spin', frames: this.anims.generateFrameNumbers('coin', { start: 0, end: 3 }), frameRate: 8, repeat: -1 });
+    this.anims.create({ key: 'coin-spin', frames: this.anims.generateFrameNumbers('coin', { start: 0, end: 3 }), frameRate: TUNING.anim.coinFps, repeat: -1 });
   }
 }

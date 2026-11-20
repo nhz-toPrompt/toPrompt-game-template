@@ -30,7 +30,7 @@ export class Slime {
     body.setVelocityX(this.dir * TUNING.enemy.speed);
     this.sprite.setFlipX(this.dir > 0);
     this.frameTimer += dt;
-    this.sprite.setFrame(Math.floor(this.frameTimer / 260) % 2);
+    this.sprite.setFrame(Math.floor(this.frameTimer / TUNING.anim.slimeFrameMs) % 2);
   }
 
   squish(): void {
@@ -38,7 +38,7 @@ export class Slime {
     const body = this.sprite.body as Phaser.Physics.Arcade.Body;
     body.enable = false;
     this.scene.tweens.add({
-      targets: this.sprite, scaleY: 0.2, scaleX: 1.5, alpha: 0, duration: 220, ease: 'Quad.easeOut',
+      targets: this.sprite, scaleY: 0.2, scaleX: 1.5, alpha: 0, duration: TUNING.feel.squishMs, ease: 'Quad.easeOut',
       onComplete: () => this.sprite.setVisible(false),
     });
   }

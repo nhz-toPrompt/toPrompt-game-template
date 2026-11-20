@@ -67,7 +67,7 @@ export class Player {
     if (onFloor && !this.wasOnFloor) {
       if (this.peakFallSpeed > TUNING.feel.landSquashMinFall) {
         this.scene.fx.squash(this.sprite, { x: 1.25, y: 0.75, ms: 110 });
-        this.scene.fx.burst(this.sprite.x, this.sprite.y, { color: 0xd9c7a3, count: 6, speed: [40, 120], lifespan: 260, size: 5 });
+        this.scene.fx.burst(this.sprite.x, this.sprite.y, { color: 0xd9c7a3, count: 6, speed: [40, 120], lifespan: TUNING.feel.landDustLifespan, size: 5 });
       }
       this.peakFallSpeed = 0;
     }
@@ -77,7 +77,7 @@ export class Player {
     if (!onFloor) this.sprite.setFrame(3);
     else if (Math.abs(body.velocity.x) > 20) {
       this.runFrameTimer += dt;
-      this.sprite.setFrame(Math.floor(this.runFrameTimer / 110) % 2 === 0 ? 1 : 2);
+      this.sprite.setFrame(Math.floor(this.runFrameTimer / TUNING.anim.runFrameMs) % 2 === 0 ? 1 : 2);
     } else {
       this.runFrameTimer = 0;
       this.sprite.setFrame(0);
@@ -93,7 +93,7 @@ export class Player {
     this.invulnUntil = this.scene.time.now + P.invulnMs;
     const dir = this.sprite.x < fromX ? -1 : 1;
     this.body.setVelocity(dir * P.knockbackX, -P.knockbackY);
-    this.scene.tweens.add({ targets: this.sprite, alpha: 0.25, duration: 90, yoyo: true, repeat: Math.floor(P.invulnMs / 180) - 1, onComplete: () => this.sprite.setAlpha(1) });
+    this.scene.tweens.add({ targets: this.sprite, alpha: 0.25, duration: TUNING.feel.hurtBlinkMs, yoyo: true, repeat: Math.floor(P.invulnMs / (TUNING.feel.hurtBlinkMs * 2)) - 1, onComplete: () => this.sprite.setAlpha(1) });
   }
 
   respawn(x: number, y: number): void {

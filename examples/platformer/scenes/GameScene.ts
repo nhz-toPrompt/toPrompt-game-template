@@ -133,7 +133,7 @@ export class GameScene extends BaseScene {
     this.coins++;
     this.score += TUNING.score.coin;
     this.sfx.play('collect');
-    this.fx.burst(coin.x, coin.y, { color: 0xffd166, count: 10, speed: [60, 200], lifespan: 380, size: 6 });
+    this.fx.burst(coin.x, coin.y, { color: 0xffd166, count: 10, speed: [60, 200], lifespan: TUNING.feel.coinBurstLifespan, size: 6 });
     this.fx.popText(coin.x, coin.y - 16, `+${TUNING.score.coin}`, { color: '#ffe08a', size: 22 });
     this.stat('score', this.score);
     this.stat('coins', `${this.coins}/${this.coinsTotal}`);
@@ -150,7 +150,7 @@ export class GameScene extends BaseScene {
       this.sfx.play('hit');
       this.fx.hitStop(TUNING.feel.stompHitStopMs);
       this.fx.shake(TUNING.feel.shake * 0.6, 100);
-      this.fx.burst(s.sprite.x, s.sprite.y - 12, { color: 0x5cd65c, count: 14, speed: [80, 240], lifespan: 420, size: 7 });
+      this.fx.burst(s.sprite.x, s.sprite.y - 12, { color: 0x5cd65c, count: 14, speed: [80, 240], lifespan: TUNING.feel.stompBurstLifespan, size: 7 });
       this.fx.popText(s.sprite.x, s.sprite.y - 40, `+${TUNING.score.stomp}`, { color: '#b2f2bb', size: 26 });
       this.stat('score', this.score);
       return;
@@ -166,7 +166,7 @@ export class GameScene extends BaseScene {
     this.fx.hitStop(TUNING.feel.hitStopMs);
     this.fx.shake(TUNING.feel.shake, 160);
     this.fx.flash(90, 0xff4d6d);
-    this.fx.burst(this.player.sprite.x, this.player.sprite.y - 24, { color: 0xe94560, count: 12, lifespan: 400 });
+    this.fx.burst(this.player.sprite.x, this.player.sprite.y - 24, { color: 0xe94560, count: 12, lifespan: TUNING.feel.hurtBurstLifespan });
     if (this.hearts <= 0) {
       this.finish(false);
       return;
@@ -186,7 +186,7 @@ export class GameScene extends BaseScene {
     const secondsLeft = Math.max(0, TUNING.score.parSeconds - Math.floor(this.elapsedMs / 1000));
     this.score += TUNING.score.levelClear + secondsLeft * TUNING.score.timeBonusPerSecondLeft;
     this.stat('score', this.score);
-    this.fx.burst(this.player.sprite.x, this.player.sprite.y - 40, { color: 0xffd166, count: 30, speed: [120, 360], lifespan: 700, size: 8 });
+    this.fx.burst(this.player.sprite.x, this.player.sprite.y - 40, { color: 0xffd166, count: 30, speed: [120, 360], lifespan: TUNING.feel.flagBurstLifespan, size: 8 });
     this.stopMusic?.();
     this.levelComplete({
       level: this.level,
