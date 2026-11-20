@@ -1,0 +1,104 @@
+/**
+ * Creates the Phaser game and wires the shell events. LOCKED.
+ * Only reached through the dynamic import() in components/game/PhaserGame.tsx.
+ */
+import * as Phaser from 'phaser';
+import { gameConfig } from '../game.config';
+import { scenes } from '../scenes';
+import { gameSize } from './configSchema';
+import { computeRenderScale, detectRenderer, measureRefreshRate } from './renderer';
+import { EventBus } from './EventBus';
+import { startQualityMonitor } from './quality';
+import { settings } from './settings';
+import { sound } from './soundSynth';
+import { installDebug } from './debug';
+
+export function startGame(parent: HTMLElement): { game: Phaser.Game; destroy: () => void } {
+  const cfg = gameConfig;
+  const { width, height } = gameSize(cfg);
+  const renderer = detectRenderer();
+  const renderScale = computeRenderScale(renderer);
+
+  const physics: Phaser.Types.Core.PhysicsConfig | undefined =
+    cfg.physics.engine === 'arcade'
+      ? { default: 'arcade', arcade: { gravity: { x: 0, y: cfg.physics.gravityY }, debug: false } }
+      : cfg.physics.engine === 'matter'
+      ? { default: 'matter', matter: { gravity: { x: 0, y: cfg.physics.gravityY }, debug: false } }
+      : undefined;
+
+  const game = new Phaser.Game({
+    type: renderer === 'canvas' ? Phaser.CANVAS : Phaser.AUTO,
+    parent,
+    // Sharpness approach B: the canvas is logical × renderScale; BaseScene zooms the main camera to match.
+    width: Math.round(width * renderScale),
+    height: Math.round(height * renderScale),
+    backgroundColor: cfg.theme.background,
+    scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
+    render: {
+      antialias: !cfg.pixelArt,
+      pixelArt: cfg.pixelArt,
+      roundPixels: cfg.pixelArt,
+      powerPreference: 'high-performance',
+    },
+    physics,
+    input: { activePointers: 3 },
+    disableContextMenu: true,
+    audio: { noAudio: true },          // all sound goes through soundSynth
+    banner: false,
+    scene: scenes,
+    // Registry values must exist before the first scene boots.
+    callbacks: {
+      preBoot: (g) => {
+        g.registry.set('renderer', renderer);
+        g.registry.set('renderScale', renderScale);
+        g.registry.set('quality', 'high');
+        g.registry.set('refreshRate', 60);
+        g.registry.set('mode', 'endless');
+      },
+    },
+  });
+
+  void settings.load();
+
+  const off: Array<() => void> = [];
+  off.push(EventBus.on('set-mode', (mode) => game.registry.set('mode', mode)));
+  off.push(EventBus.on('start-game', () => startFresh(game, cfg.startScene)));
+  off.push(EventBus.on('restart-game', () => startFresh(game, cfg.startScene)));
+  off.push(EventBus.on('toggle-pause', (paused) => {
+    sound.setPaused(paused);
+    if (paused) game.loop.sleep();
+    else game.loop.wake();
+  }));
+  off.push(EventBus.on('toggle-mute', (muted) => sound.setMuted(muted)));
+  off.push(startQualityMonitor(game));
+  off.push(installDebug(game));
+
+  // Match the Arcade fixed step to the display (60/120/144 Hz) so motion is smooth on high-refresh screens.
+  let alive = true;
+  measureRefreshRate().then((hz) => {
+    if (!alive) return;
+    game.registry.set('refreshRate', hz);
+    if (cfg.physics.engine !== 'arcade') return;
+    game.scene.getScenes(true).forEach((s) => (s.physics?.world as Phaser.Physics.Arcade.World | undefined)?.setFPS(hz));
+  });
+
+  return {
+    game,
+    destroy: () => {
+      alive = false;
+      off.forEach((f) => f());
+      sound.setPaused(false);
+      game.destroy(true);
+    },
+  };
+}
+
+/** Stop every running gameplay scene (not 'Boot') and start the first one fresh. */
+function startFresh(game: Phaser.Game, key: string) {
+  if (!game.loop.running) game.loop.wake();
+  sound.setPaused(false);
+  game.scene.getScenes(false).forEach((s) => {
+    if (s.scene.key !== 'Boot' && (s.scene.isActive() || s.scene.isPaused() || s.scene.isSleeping())) s.scene.stop();
+  });
+  game.scene.start(key, { level: 1, score: 0 });
+}

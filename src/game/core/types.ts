@@ -8,7 +8,15 @@ export type Quality = 'high' | 'low';
 export type RendererKind = 'webgl' | 'canvas';
 export type Stats = Record<string, string | number>;
 
-export interface GameOverPayload { score: number; won: boolean; stats?: Stats }
+export interface GameOverPayload {
+  score: number;
+  won: boolean;
+  stats?: Stats;
+  /** Filled in by BaseScene.gameOver after saving the score — games don't set these. */
+  rank?: number | null;
+  isBest?: boolean;
+  at?: number;
+}
 export interface LevelCompletePayload { level: number; score: number; stats?: Stats }
 export interface DialogPayload {
   id: string;
@@ -35,6 +43,7 @@ export type GameEvents = {
   'toggle-mute': boolean;    // true = muted
   'dialog-choice': { id: string; choiceId?: string };
   'touch-input': { action: Action; down: boolean };
+  'set-mode': 'daily' | 'endless';  // sent before 'start-game' when features.dailyChallenge
   // shell-internal (mirrored to __GAME_DEBUG__.status)
   'status': GameStatus;
 };
