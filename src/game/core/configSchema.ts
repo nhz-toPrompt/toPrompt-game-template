@@ -28,6 +28,7 @@ export const GameConfigSchema = z.object({
   controls: z.object({
     scheme: z.enum(['dpad', 'dpad+1', 'dpad+2', 'pointer', 'swipe', 'none']),
     hint: z.string(),                    // shown on the start screen, e.g. "←→ move · Space jump"
+    touchHint: z.string().optional(),    // shown instead of `hint` on touch devices, e.g. "◀ ▶ move · Ⓐ jump"
   }),
   hud: z.array(HudItem).max(6),
   startScene: z.string().min(1),         // key of the first gameplay scene
