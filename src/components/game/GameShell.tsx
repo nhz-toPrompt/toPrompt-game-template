@@ -97,7 +97,14 @@ export function GameShell() {
   useEffect(() => {
     Promise.all([storage.getBest(), storage.getTop(5)]).then(([b, t]) => { setBest(b); setTop(t); });
     const offs = [
-      EventBus.on('ready', () => setStatus((s) => (s === 'loading' ? 'menu' : s))),
+      // A fresh game instance (first boot or a hot reload) always starts at the menu.
+      EventBus.on('ready', () => {
+        setStats({});
+        setOver(null);
+        setLevel(null);
+        setDialog(null);
+        setStatus('menu');
+      }),
       EventBus.on('stat', ({ key, value }) => setStats((prev) => (prev[key] === value ? prev : { ...prev, [key]: value }))),
       EventBus.on('game-over', (p) => {
         setOver(p);

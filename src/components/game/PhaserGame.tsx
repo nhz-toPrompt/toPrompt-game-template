@@ -1,17 +1,16 @@
 'use client';
-import { useEffect, useRef } from 'react';
+import dynamic from 'next/dynamic';
 
-/** React ⇄ Phaser lifecycle. LOCKED. The only place React reaches Phaser (via dynamic import). */
+/**
+ * React ⇄ Phaser lifecycle. LOCKED.
+ * The only way React reaches Phaser: a dynamic import (client only), so Phaser never enters the server or
+ * initial bundle. GameCanvas creates exactly one game per mount (Strict Mode safe) and swaps it on hot reload.
+ */
+const GameCanvas = dynamic(() => import('@/game/core/GameCanvas').then((m) => m.GameCanvas), {
+  ssr: false,
+  loading: () => <div className="game-canvas-host absolute inset-0" />,
+});
+
 export function PhaserGame() {
-  const host = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    let cancelled = false;
-    let destroy: (() => void) | undefined;
-    import('@/game/core/main').then(({ startGame }) => {
-      if (cancelled || !host.current) return;          // React 19 Strict Mode: first mount is torn down
-      destroy = startGame(host.current).destroy;
-    }).catch((err) => console.error('[PhaserGame] failed to start', err));
-    return () => { cancelled = true; destroy?.(); };
-  }, []);
-  return <div ref={host} className="game-canvas-host absolute inset-0" />;
+  return <GameCanvas />;
 }

@@ -5,6 +5,7 @@ import type * as Phaser from 'phaser';
 import { EventBus } from './EventBus';
 import type { GameStatus, Quality, RendererKind } from './types';
 import { gameConfig } from '../game.config';
+import { sound } from './soundSynth';
 
 export interface GameDebug {
   game: string;
@@ -18,6 +19,8 @@ export interface GameDebug {
   events: Record<string, number>;
   lastError: string | null;
   canvases: () => number;
+  /** AudioContext state: 'none' until the first gesture, then 'running'. */
+  audio: () => string;
 }
 
 declare global {
@@ -37,6 +40,7 @@ export function installDebug(game: Phaser.Game): () => void {
     events: {},
     lastError: null,
     canvases: () => document.querySelectorAll('canvas').length,
+    audio: () => sound.state,
   };
   window.__GAME_DEBUG__ = dbg;
 

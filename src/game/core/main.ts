@@ -13,7 +13,14 @@ import { settings } from './settings';
 import { sound } from './soundSynth';
 import { installDebug } from './debug';
 
+interface Instance { host: HTMLElement; destroy: () => void }
+declare global {
+  interface Window { __TP_GAME__?: Instance }
+}
+
 export function startGame(parent: HTMLElement): { game: Phaser.Game; destroy: () => void } {
+  // Exactly one game per page, whatever React or HMR do.
+  window.__TP_GAME__?.destroy();
   const cfg = gameConfig;
   const { width, height } = gameSize(cfg);
   const renderer = detectRenderer();
@@ -82,13 +89,28 @@ export function startGame(parent: HTMLElement): { game: Phaser.Game; destroy: ()
     game.scene.getScenes(true).forEach((s) => (s.physics?.world as Phaser.Physics.Arcade.World | undefined)?.setFPS(hz));
   });
 
-  return {
-    game,
+  let destroyed = false;
+  const instance: Instance = {
+    host: parent,
     destroy: () => {
+      if (destroyed) return;
+      destroyed = true;
       alive = false;
       off.forEach((f) => f());
       sound.setPaused(false);
       game.destroy(true);
+      if (window.__TP_GAME__ === instance) delete window.__TP_GAME__;
+    },
+  };
+  window.__TP_GAME__ = instance;
+
+  return {
+    game,
+    // Destroys whichever game currently lives in this host (it may have been replaced by HMR).
+    destroy: () => {
+      const current = window.__TP_GAME__;
+      if (current && current.host === parent) current.destroy();
+      else instance.destroy();
     },
   };
 }
