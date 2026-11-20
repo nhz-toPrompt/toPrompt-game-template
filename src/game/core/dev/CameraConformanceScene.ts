@@ -6,8 +6,6 @@
 import * as Phaser from 'phaser';
 import * as art from '../art';
 
-const W = 1280;
-const H = 720;
 const WORLD = { w: 4000, h: 2400 };
 const TILE = 64;
 const TILE_COLORS = ['#c0392b', '#27ae60', '#2980b9', '#f1c40f'];

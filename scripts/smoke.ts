@@ -8,6 +8,9 @@
  *   normal  headed Chromium, GPU on, DPR 2      pass: avg ≥ 58 fps and ≤ 2 frames > 25 ms (after a 2 s warm-up)
  *   cpu4x   normal + CDP CPU throttling ×4      report only (target avg ≥ 50 fps; warns when under)
  *   nogpu   headless, --disable-gpu, DPR 1      pass: renderer 'canvas', avg ≥ 30 fps, ≤ 5 frames > 50 ms
+ *   cpu6x   normal + CPU ×6 on /dev-harness/stress (3000 particles, 400 sprites; dev server only)
+ *           pass: quality auto-downgrades to 'low' and avg ≥ 30 fps from 1 s after the switch
+ * `all` = normal, cpu4x, nogpu (the game). Run cpu6x on its own: it tests the foundation, not the game.
  */
 import type { ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -16,7 +19,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from '@playwri
 import { createRng, type Rng } from '../src/game/core/rng';
 import { startDev, stopDev } from './dev-server';
 
-type ProfileName = 'normal' | 'cpu4x' | 'nogpu';
+type ProfileName = 'normal' | 'cpu4x' | 'nogpu' | 'cpu6x';
 const ROOT = resolve(__dirname, '..');
 const WARMUP_MS = 2000;
 
@@ -27,7 +30,7 @@ function parseArgs(): Args {
   const get = (k: string) => { const i = a.indexOf(k); return i >= 0 ? a[i + 1] : undefined; };
   const profile = get('--profile') ?? 'normal';
   const profiles: ProfileName[] = profile === 'all' ? ['normal', 'cpu4x', 'nogpu'] : [profile as ProfileName];
-  if (!profiles.every((p) => ['normal', 'cpu4x', 'nogpu'].includes(p))) throw new Error(`unknown profile "${profile}"`);
+  if (!profiles.every((p) => ['normal', 'cpu4x', 'nogpu', 'cpu6x'].includes(p))) throw new Error(`unknown profile "${profile}"`);
   const baseline = a.includes('--baseline');
   return {
     url: get('--url'),
@@ -68,6 +71,13 @@ async function startSampler(page: Page) {
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
+  });
+}
+async function stopSamplerRaw(page: Page): Promise<number[]> {
+  return page.evaluate(() => {
+    const w = window as unknown as { __SMOKE__: { t: number[]; run: boolean } };
+    w.__SMOKE__.run = false;
+    return w.__SMOKE__.t;
   });
 }
 async function stopSampler(page: Page, skipMs: number): Promise<number[]> {
@@ -179,6 +189,77 @@ export interface ProfileResult extends FrameStats {
   checks: Record<string, boolean>;
   pass: boolean;
   warnings: string[];
+  /** cpu6x only. */
+  stress?: { switchedAfterMs: number | null; before: FrameStats; after: FrameStats; particlesBefore: number; particlesAfter: number; sprites: number; requestedParticles: number };
+  /** cpu6x only: every load level tried (spec load first, escalated until the downgrade fires). */
+  attempts?: Array<NonNullable<ProfileResult['stress']> & { pass: boolean }>;
+}
+
+/** Spec load (3000 particles, 400 sprites) first; if this machine never drops below 50 fps, escalate particles. */
+const STRESS_LEVELS = [3000, 6000, 9000, 12000, 18000];
+
+async function runStress(url: string, seconds: number): Promise<ProfileResult> {
+  const attempts: NonNullable<ProfileResult['attempts']> = [];
+  let last: ProfileResult | null = null;
+  for (const particles of STRESS_LEVELS) {
+    const r = await runStressOnce(url, seconds, particles);
+    if (r.stress) attempts.push({ ...r.stress, pass: r.pass });
+    last = r;
+    console.log(`  · ${particles} particles: quality → ${r.quality}, ${r.stress?.switchedAfterMs != null ? `switched after ${r.stress.switchedAfterMs} ms, after avg ${r.avgFps} fps` : `no downgrade (avg ${r.stress?.before.avgFps} fps)`}`);
+    if (r.stress?.switchedAfterMs != null || r.errors.length) break;
+  }
+  return { ...last!, attempts };
+}
+
+async function runStressOnce(url: string, seconds: number, particles: number): Promise<ProfileResult> {
+  const { browser, ctx } = await launch('cpu6x');
+  const page = await ctx.newPage();
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(`console.error: ${m.text()}`); });
+  const cdp = await ctx.newCDPSession(page);
+  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  const checks: Record<string, boolean> = {};
+  let stress: ProfileResult['stress'];
+  let renderer: string | null = null;
+  let quality: string | null = null;
+  let after: FrameStats = frameStats([]);
+  try {
+    await page.goto(`${url}/dev-harness/stress?particles=${particles}`, { waitUntil: 'load', timeout: 120_000 });
+    await page.bringToFront();
+    await page.waitForFunction(() => window.__STRESS__ && window.__GAME_DEBUG__, null, { timeout: 90_000 });
+    await sleep(1500);
+    const particlesBefore = await page.evaluate(() => window.__STRESS__!.particles());
+    checks.startsHigh = (await page.evaluate(() => window.__STRESS__!.quality())) === 'high';
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
+    await page.evaluate(() => {
+      const w = window as unknown as { __SWITCH__: number | null };
+      w.__SWITCH__ = null;
+      const id = setInterval(() => { if (window.__STRESS__?.quality() === 'low') { w.__SWITCH__ = performance.now(); clearInterval(id); } }, 100);
+    });
+    await startSampler(page);
+    const total = Math.max(seconds, 12) * 1000;
+    await sleep(total);
+    const t = await stopSamplerRaw(page);
+    const switchAt = await page.evaluate(() => (window as unknown as { __SWITCH__: number | null }).__SWITCH__);
+    const particlesAfter = await page.evaluate(() => window.__STRESS__!.particles());
+    const dbg = await readDbg(page);
+    renderer = dbg.renderer; quality = dbg.quality;
+    const deltas = (from: number, to: number) => { const d: number[] = []; for (let i = 1; i < t.length; i++) if (t[i - 1] >= from && t[i] <= to) d.push(t[i] - t[i - 1]); return d; };
+    const before = frameStats(deltas(t[0] ?? 0, switchAt ?? Infinity));
+    after = frameStats(switchAt == null ? [] : deltas(switchAt + 1000, Infinity));
+    stress = { requestedParticles: particles, switchedAfterMs: switchAt == null ? null : Math.round(switchAt - t[0]), before, after, particlesBefore, particlesAfter, sprites: await page.evaluate(() => window.__STRESS__!.sprites) };
+    checks.downgradedToLow = switchAt != null && quality === 'low';
+    checks.fpsAfterDowngrade = after.frames > 60 && after.avgFps >= 30;
+    checks.noErrors = errors.length === 0;
+  } catch (e) {
+    errors.push(`smoke: ${(e as Error).message.split('\n')[0]}`);
+    checks.completed = false;
+  } finally {
+    await browser.close().catch(() => {});
+  }
+  const pass = Object.values(checks).every(Boolean) && errors.length === 0;
+  return { profile: 'cpu6x', ...after, renderer, quality, errors, checks, pass, warnings: [], stress };
 }
 
 async function runProfile(url: string, profile: ProfileName, seconds: number, seed: number, baseline: boolean, artifacts: string): Promise<ProfileResult> {
@@ -286,6 +367,12 @@ function printTable(results: ProfileResult[], baseline?: ProfileResult | null) {
     if (failed.length) console.log(`  ${r.profile}: failed checks → ${failed.join(', ')}`);
     r.errors.slice(0, 5).forEach((e) => console.log(`  ${r.profile}: ${e}`));
     r.warnings.forEach((w) => console.log(`  ⚠ ${w}`));
+    if (r.stress) {
+      const st = r.stress;
+      console.log(`  cpu6x stress: ${st.sprites} sprites, ${st.requestedParticles} requested particles (alive ${st.particlesBefore} → ${st.particlesAfter}); quality → low after ${st.switchedAfterMs ?? '—'} ms`);
+      console.log(`    before switch: avg ${st.before.avgFps} fps, p95 ${st.before.p95Ms} ms, ${st.before.over50} frames > 50 ms`);
+      console.log(`    after switch (+1 s): avg ${st.after.avgFps} fps, p95 ${st.after.p95Ms} ms, ${st.after.over50} frames > 50 ms (table row = after)`);
+    }
   }
 }
 
@@ -303,7 +390,7 @@ async function main() {
     }
     for (const p of args.profiles) {
       console.log(`▶ ${p}${args.baseline ? ' (baseline)' : ''} — ${url}`);
-      results.push(await runProfile(url, p, args.seconds, args.seed, args.baseline, artifacts));
+      results.push(p === 'cpu6x' ? await runStress(url, args.seconds) : await runProfile(url, p, args.seconds, args.seed, args.baseline, artifacts));
     }
   } finally {
     if (dev) stopDev(dev.proc);
