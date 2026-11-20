@@ -41,3 +41,8 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# game template
+/test-results
+/smoke-artifacts
+smoke-report.json
