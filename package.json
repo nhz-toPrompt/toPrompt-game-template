@@ -17,7 +17,8 @@
     "gen:llm-check": "tsx generator/llm-check.ts",
     "replay": "tsx scripts/replay.ts",
     "gen": "tsx generator/cli.ts gen",
-    "gen:test": "tsx generator/cli.ts test"
+    "gen:test": "tsx generator/cli.ts test",
+    "gen:ui": "tsx generator/ui/server.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.11.0",

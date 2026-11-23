@@ -5,7 +5,7 @@ import { createServer } from 'node:net';
 export interface ExecResult { code: number; stdout: string; stderr: string; ms: number }
 
 /** Run a command; never throws on a non-zero exit. The API key is stripped from child environments. */
-export function exec(cmd: string, args: string[], cwd: string, timeoutMs = 10 * 60 * 1000): Promise<ExecResult> {
+export function exec(cmd: string, args: string[], cwd: string, timeoutMs = 10 * 60 * 1000, signal?: AbortSignal): Promise<ExecResult> {
   return new Promise((resolve) => {
     const t0 = Date.now();
     const env = { ...process.env };
@@ -16,8 +16,11 @@ export function exec(cmd: string, args: string[], cwd: string, timeoutMs = 10 * 
     child.stdout.on('data', (d) => { stdout += d; });
     child.stderr.on('data', (d) => { stderr += d; });
     const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
+    const onAbort = () => child.kill('SIGTERM');
+    signal?.addEventListener('abort', onAbort, { once: true });
     child.on('close', (code) => {
       clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
       resolve({ code: code ?? 1, stdout, stderr, ms: Date.now() - t0 });
     });
   });
@@ -34,7 +37,7 @@ export function freePort(): Promise<number> {
 export interface DevServer { url: string; proc: ChildProcess; log: () => string; stop: () => void }
 
 /** `pnpm dev:resilient --port <free>` inside an app folder; resolves once `/` answers. */
-export async function startDevServer(appDir: string): Promise<DevServer> {
+export async function startDevServer(appDir: string, signal?: AbortSignal): Promise<DevServer> {
   const port = await freePort();
   const env = { ...process.env };
   delete env.ANTHROPIC_API_KEY;
@@ -43,9 +46,11 @@ export async function startDevServer(appDir: string): Promise<DevServer> {
   proc.stdout?.on('data', (d) => { log += d; });
   proc.stderr?.on('data', (d) => { log += d; });
   const stop = () => { try { if (proc.pid) process.kill(-proc.pid, 'SIGTERM'); } catch { /* gone */ } };
+  signal?.addEventListener('abort', stop, { once: true });
   const url = `http://localhost:${port}`;
   const t0 = Date.now();
   while (Date.now() - t0 < 180_000) {
+    if (signal?.aborted) { stop(); throw new Error('stopped on request'); }
     if (proc.exitCode !== null) throw new Error(`dev server exited:\n${log.slice(-2000)}`);
     try {
       const r = await fetch(url);

@@ -1,5 +1,5 @@
 /**
- * pnpm gen "<prompt>" [--answers '{"q1":"..."}'] [--no-playtest] [--screens] [--keep]
+ * pnpm gen "<prompt>" | --prompt-file <file> [--answers '{"q1":"..."}'] [--no-playtest] [--screens] [--keep]
  * pnpm gen:test [--ids a,b] [--style action] [--concurrency 2] [--budget 60] [--no-playtest] [--label baseline] [--keep] [--keep-going]
  *   Stops on the first failed build by default (no new builds start; running ones finish); --keep-going runs all.
  */
@@ -50,6 +50,7 @@ function liveLogger(prefix = '') {
     else if (e === 'fileGenerated') console.log(`${prefix}  + ${p.path} (${p.bytes} B, ${p.step})`);
     else if (e === 'costUpdate') console.log(`${prefix}  $ ${(p.step as string).padEnd(22)} +$${(p.usd as number).toFixed(4)}  total $${(p.total as number).toFixed(3)}`);
     else if (e === 'nodeProgress') {
+      if (p.status === 'detail') return; // structured data for the UI
       if (p.status === 'streaming') {
         if (p.step === 'plan' && (p.chars as number) > lastPlanChars) { lastPlanChars = p.chars as number; process.stdout.write(`${prefix}  … plan ${p.chars} chars\r`); }
         return;
@@ -75,8 +76,10 @@ function printResult(r: RunReport) {
 }
 
 async function gen(args: string[]) {
-  const prompt = args.find((a, i) => !a.startsWith('--') && !(i > 0 && args[i - 1] === '--answers'));
-  if (!prompt) { console.error('Usage: pnpm gen "<prompt>" [--answers JSON] [--no-playtest] [--screens] [--keep]'); process.exit(1); }
+  // A long prompt with quotes is safer in a file (shell quoting once cut a prompt at its first inner quote).
+  const file = flag(args, '--prompt-file');
+  const prompt = file ? readFileSync(file, 'utf8').trim() : args.find((a, i) => !a.startsWith('--') && !(i > 0 && ['--answers', '--prompt-file'].includes(args[i - 1])));
+  if (!prompt) { console.error('Usage: pnpm gen "<prompt>" | --prompt-file <file> [--answers JSON] [--no-playtest] [--screens] [--keep]'); process.exit(1); }
   const answers = flag(args, '--answers') ? JSON.parse(flag(args, '--answers')!) as Record<string, string> : undefined;
   const r = await runOne(
     { prompt, answers, ask: answers ? undefined : askInTerminal },

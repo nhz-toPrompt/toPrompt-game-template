@@ -17,12 +17,19 @@ export class CostCapError extends Error {
   }
 }
 
+/** The run was stopped on request (UI Stop button). */
+export class CancelledError extends Error {
+  constructor() { super('stopped on request'); }
+}
+
 export interface RunOptions {
   playtest: boolean;
   screens: boolean;
   keep: boolean;
   interactive: boolean;
   costCap: number;
+  /** Aborting it stops the run: the AI call in flight is cancelled and running subprocesses are killed. */
+  signal?: AbortSignal;
 }
 
 export class RunContext {
@@ -39,6 +46,11 @@ export class RunContext {
     readonly workspace: Workspace,
     readonly options: RunOptions,
   ) {}
+
+  /** Throws CancelledError when the run was stopped (checked between steps). */
+  checkCancelled(): void {
+    if (this.options.signal?.aborted) throw new CancelledError();
+  }
 
   on(fn: (e: GenEvent, p: Record<string, unknown>) => void): void {
     this.listeners.push(fn);

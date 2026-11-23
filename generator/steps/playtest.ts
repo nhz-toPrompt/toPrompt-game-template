@@ -38,14 +38,16 @@ export function step(input: { plan: GamePlan; round: number }, ctx: RunContext):
 }
 
 async function runPlaytest(input: { plan: GamePlan; round: number }, ctx: RunContext): Promise<PlaytestOutput> {
+  ctx.checkCancelled(); // a stopped run waiting in the playtest queue does not start its playtest
   ctx.emit('nodeProgress', { step: 'playtest', status: 'start', round: input.round });
   const t0 = Date.now();
   const dir = ctx.runDir;
   const tag = `r${input.round}`;
   let dev;
   try {
-    dev = await startDevServer(ctx.appDir);
+    dev = await startDevServer(ctx.appDir, ctx.options.signal);
   } catch (e) {
+    ctx.checkCancelled();
     const report = `The dev server did not start:\n${(e as Error).message.slice(-3000)}`;
     ctx.emit('nodeProgress', { step: 'playtest', status: 'done', passed: false });
     return { passed: false, smoke: null, replay: null, report, ms: Date.now() - t0 };
@@ -53,7 +55,8 @@ async function runPlaytest(input: { plan: GamePlan; round: number }, ctx: RunCon
   try {
     ctx.emit('stage', { name: 'smoke' });
     const smokeOut = join(dir, `smoke-${tag}.json`);
-    await exec('pnpm', ['-s', 'smoke', '--url', dev.url, '--profile', 'normal', '--seconds', '6', '--out', smokeOut], ctx.appDir, 5 * 60 * 1000);
+    await exec('pnpm', ['-s', 'smoke', '--url', dev.url, '--profile', 'normal', '--seconds', '6', '--out', smokeOut], ctx.appDir, 5 * 60 * 1000, ctx.options.signal);
+    ctx.checkCancelled();
     const smoke = readSmoke(smokeOut);
 
     let replay: ReplaySummary | null = null;
@@ -61,12 +64,18 @@ async function runPlaytest(input: { plan: GamePlan; round: number }, ctx: RunCon
     if (input.plan.solutionsRequired || hasSolutions) {
       ctx.emit('stage', { name: 'replay' });
       const replayOut = join(dir, `replay-${tag}.json`);
-      await exec('pnpm', ['-s', 'replay', '--url', dev.url, '--json', replayOut], ctx.appDir, 10 * 60 * 1000);
+      await exec('pnpm', ['-s', 'replay', '--url', dev.url, '--json', replayOut], ctx.appDir, 10 * 60 * 1000, ctx.options.signal);
+      ctx.checkCancelled();
       replay = readReplay(replayOut, input.plan.solutionsRequired);
     }
     const passed = !!smoke?.pass && (replay ? replay.pass : true);
     const report = buildReport(smoke, replay, dev.log());
     ctx.emit('nodeProgress', { step: 'playtest', status: 'done', passed, smoke: smoke?.pass ?? false, replay: replay?.pass ?? null });
+    ctx.emit('nodeProgress', {
+      step: 'playtest', status: 'detail', round: input.round, passed,
+      smoke: smoke && { pass: smoke.pass, avgFps: smoke.avgFps, p95Ms: smoke.p95Ms, over25: smoke.over25, failedChecks: smoke.failedChecks, errors: smoke.errors.slice(0, 5) },
+      replay: replay && { pass: replay.pass, levels: replay.levels.map((l) => ({ level: l.level, completed: l.completed, attempts: l.attempts, reasons: l.reasons })), errors: replay.errors.slice(0, 5) },
+    });
     return { passed, smoke, replay, report, ms: Date.now() - t0 };
   } finally {
     dev.stop();

@@ -64,7 +64,8 @@ export async function step(input: { plan: GamePlan }, ctx: RunContext): Promise<
   ctx.emit('nodeProgress', { step: 'config', status: 'start' });
   ctx.emit('stage', { name: 'preparing app' });
   prepareApp(ctx.repoRoot, ctx.appDir);
-  const install = await exec('pnpm', ['install', '--offline', '--frozen-lockfile', '--reporter=silent'], ctx.appDir);
+  const install = await exec('pnpm', ['install', '--offline', '--frozen-lockfile', '--reporter=silent'], ctx.appDir, undefined, ctx.options.signal);
+  ctx.checkCancelled();
   if (install.code !== 0) throw new Error(`pnpm install --offline failed:\n${(install.stderr || install.stdout).slice(-2000)}`);
 
   ctx.workspace.write('src/game/game.config.ts', configSource(input.plan), 'config');
@@ -79,7 +80,8 @@ export async function step(input: { plan: GamePlan }, ctx: RunContext): Promise<
   let screenshot: string | undefined;
   if (ctx.options.screens) {
     ctx.emit('stage', { name: 'start screen' });
-    const dev = await startDevServer(ctx.appDir);
+    ctx.checkCancelled();
+    const dev = await startDevServer(ctx.appDir, ctx.options.signal);
     const browser = await chromium.launch();
     try {
       const page = await browser.newPage({ viewport: input.plan.config.orientation === 'portrait' ? { width: 720, height: 1280 } : { width: 1280, height: 720 } });

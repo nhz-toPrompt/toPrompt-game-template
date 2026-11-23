@@ -1,0 +1,537 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Game Generator</title>
+<style>
+  :root {
+    --bg: #0b0e14; --panel: #121722; --panel2: #171d2a; --line: #232b3b; --text: #e6e9ef; --muted: #8b94a7;
+    --accent: #7c9cff; --ok: #3fb950; --warn: #d29922; --bad: #f85149; --run: #58a6ff;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; }
+  a { color: var(--accent); }
+  button { font: inherit; cursor: pointer; border-radius: 8px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); padding: 7px 12px; }
+  button.primary { background: var(--accent); color: #0b0e14; border-color: var(--accent); font-weight: 600; }
+  button:disabled { opacity: .5; cursor: default; }
+  textarea, select, input[type=text] { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px; width: 100%; }
+  textarea { resize: vertical; min-height: 140px; }
+  .app { display: grid; grid-template-columns: 340px 1fr; height: 100vh; }
+  aside { border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; background: #0d1119; }
+  aside header { padding: 14px 16px 10px; border-bottom: 1px solid var(--line); }
+  aside h1 { font-size: 16px; margin: 0 0 2px; }
+  .muted { color: var(--muted); }
+  .small { font-size: 12px; }
+  .newrun { padding: 12px 16px; border-bottom: 1px solid var(--line); display: grid; gap: 8px; }
+  .opts { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--muted); }
+  .opts label { display: flex; gap: 5px; align-items: center; }
+  .runs { overflow: auto; flex: 1; padding: 6px 8px 16px; }
+  .runs h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 10px 8px 6px; }
+  .runitem { padding: 9px 10px; border-radius: 8px; cursor: pointer; border: 1px solid transparent; display: grid; gap: 3px; }
+  .runitem:hover { background: var(--panel); }
+  .runitem.sel { background: var(--panel); border-color: var(--line); }
+  .runitem .t { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .runitem .m { font-size: 12px; color: var(--muted); display: flex; gap: 8px; flex-wrap: wrap; }
+  .chip { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px; border: 1px solid currentColor; text-transform: uppercase; letter-spacing: .04em; }
+  .chip.playable, .chip.compiles { color: var(--ok); } .chip.failed, .chip.error, .chip.cost_cap { color: var(--bad); }
+  .chip.unsupported, .chip.cancelled { color: var(--warn); } .chip.running { color: var(--run); } .chip.unknown { color: var(--muted); }
+  button.danger { border-color: #6b2422; color: #ffb4ae; background: #1f0d0d; }
+  main { overflow: auto; min-width: 0; }
+  .empty { display: grid; place-items: center; height: 100%; color: var(--muted); text-align: center; padding: 24px; }
+  .head { padding: 16px 22px 12px; border-bottom: 1px solid var(--line); display: grid; gap: 8px; position: sticky; top: 0; background: var(--bg); z-index: 2; }
+  .head .row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .head h2 { margin: 0; font-size: 20px; }
+  .stat { font-family: var(--mono); font-size: 13px; color: var(--muted); }
+  .stat b { color: var(--text); font-weight: 600; }
+  .prompt { font-size: 13px; color: var(--muted); white-space: pre-wrap; max-height: 3.2em; overflow: hidden; cursor: pointer; }
+  .prompt.open { max-height: none; }
+  .steps { display: flex; gap: 6px; flex-wrap: wrap; }
+  .step { flex: 1 1 100px; min-width: 96px; border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; background: var(--panel); }
+  .step .n { font-size: 12px; font-weight: 600; display: flex; justify-content: space-between; gap: 6px; }
+  .step .d { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 15px; }
+  .step.active { border-color: var(--run); box-shadow: inset 0 0 0 1px var(--run); }
+  .step.active .n::after { content: '●'; color: var(--run); animation: pulse 1s infinite; }
+  .step.done { border-color: #23432b; } .step.done .n::after { content: '✓'; color: var(--ok); }
+  .step.warn { border-color: #5a4515; } .step.warn .n::after { content: '!'; color: var(--warn); }
+  .step.failed { border-color: #6b2422; } .step.failed .n::after { content: '✗'; color: var(--bad); }
+  .step.pending { opacity: .55; }
+  @keyframes pulse { 50% { opacity: .3; } }
+  .body { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 16px; padding: 16px 22px 40px; }
+  @media (max-width: 1250px) { .body { grid-template-columns: 1fr; } }
+  @media (max-width: 820px) { .app { grid-template-columns: 1fr; height: auto; } aside { max-height: 60vh; } }
+  .col { display: grid; gap: 16px; align-content: start; min-width: 0; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; min-width: 0; }
+  .card h3 { margin: 0 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .log { font-family: var(--mono); font-size: 12px; line-height: 1.55; background: #07090e; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; height: 460px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
+  .log .ts { color: #4b5568; } .log .st { color: var(--accent); font-weight: 600; } .log .cost { color: #c9a227; } .log .file { color: #7ee2a8; }
+  .log .err { color: var(--bad); } .log .okl { color: var(--ok); } .log .q { color: #e3b341; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  td, th { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; }
+  td.num { text-align: right; font-family: var(--mono); white-space: nowrap; }
+  .mono { font-family: var(--mono); font-size: 12px; }
+  .bar { height: 6px; background: var(--accent); border-radius: 3px; min-width: 2px; }
+  .kv { display: grid; grid-template-columns: max-content 1fr; gap: 3px 12px; font-size: 13px; }
+  .kv div:nth-child(odd) { color: var(--muted); }
+  ul.tight { margin: 4px 0 0; padding-left: 18px; } ul.tight li { margin: 2px 0; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); } .warnc { color: var(--warn); }
+  .errline { font-family: var(--mono); font-size: 12px; padding: 3px 0; border-bottom: 1px dashed var(--line); word-break: break-word; }
+  .errline b { color: var(--warn); font-weight: 600; }
+  .round { margin: 8px 0 0; padding-top: 8px; border-top: 1px solid var(--line); }
+  .round:first-of-type { margin-top: 0; padding-top: 0; border-top: 0; }
+  .shots { display: flex; gap: 10px; flex-wrap: wrap; }
+  .shots figure { margin: 0; } .shots img { max-height: 240px; max-width: 100%; border: 1px solid var(--line); border-radius: 6px; display: block; background: #000; }
+  .shots figcaption { font-size: 11px; color: var(--muted); margin-top: 3px; }
+  .play { display: grid; gap: 10px; }
+  .frame { width: 100%; border: 1px solid var(--line); border-radius: 8px; background: #000; display: block; }
+  .frame.landscape { aspect-ratio: 16 / 9; } .frame.portrait { aspect-ratio: 9 / 16; max-height: 80vh; width: auto; margin: 0 auto; }
+  .qform { display: grid; gap: 10px; } .qform .q { display: grid; gap: 4px; }
+  .notice { border: 1px solid #5a4515; background: #1d170a; color: #f0d48a; border-radius: 8px; padding: 10px 12px; font-size: 13px; }
+  .failbox { border: 1px solid #6b2422; background: #1f0d0d; color: #ffb4ae; border-radius: 8px; padding: 10px 12px; font-size: 13px; white-space: pre-wrap; word-break: break-word; }
+  .row-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside>
+    <header>
+      <h1>Game Generator</h1>
+      <div class="small muted" id="info">local · loading…</div>
+    </header>
+    <form class="newrun" id="newrun">
+      <textarea id="prompt" placeholder="Describe the game… (paste long prompts here — no quoting needed)"></textarea>
+      <div class="opts">
+        <label title="Run the browser playtest (smoke + level replays). Off = status 'compiles'"><input type="checkbox" id="opt-playtest" checked> playtest</label>
+        <label title="Screenshot of the start screen right after the plan"><input type="checkbox" id="opt-screens" checked> start-screen shot</label>
+        <label title="Keep node_modules so the game starts instantly with Play"><input type="checkbox" id="opt-keep" checked> keep for Play</label>
+      </div>
+      <button class="primary" id="go" type="submit">Generate game</button>
+      <div class="small muted">Up to $8 per run · usually 10–25 min</div>
+    </form>
+    <div class="runs" id="runs"></div>
+  </aside>
+  <main id="main"><div class="empty"><div><div style="font-size:18px;margin-bottom:6px">Describe a game and press Generate</div>or pick a run on the left to see everything it did.</div></div></main>
+</div>
+
+<script>
+const STEPS = ['triage', 'plan', 'config', 'code', 'checks', 'fixer', 'playtest', 'done'];
+const LABEL = { triage: 'Triage', plan: 'Plan', config: 'Config', code: 'Code', checks: 'Checks', fixer: 'Fixer', playtest: 'Playtest', done: 'Result' };
+const CHECK_MEANING = {
+  startOverlay: 'the start screen did not appear', playingAfterSpace: 'Space on the start screen did not start the game',
+  canvasChanges: 'the canvas did not change for 1 s while playing (frozen?)', statEvents: 'no HUD stat was updated',
+  oneCanvas: 'more than one canvas', restartWorks: 'restart after game over did not leave a running scene',
+  nextLevel: '“Next level” did not continue', noErrors: 'page or console errors happened',
+  fps: 'frame-rate bar missed (avg < 58 fps or > 2 frames over 25 ms)', completed: 'the smoke run crashed',
+};
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const usd = (x) => (typeof x === 'number' ? '$' + x.toFixed(x < 1 ? 3 : 2) : '—');
+const mmss = (ms) => { if (ms == null || ms < 0) return '—'; const s = Math.round(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+const kb = (b) => (b >= 1024 ? (b / 1024).toFixed(1) + ' KB' : b + ' B');
+
+let runs = [];
+let S = null;          // state of the selected run
+let es = null;         // its EventSource
+let renderQueued = false;
+let tick = null;
+
+function newState(id) {
+  return {
+    id, steps: Object.fromEntries(STEPS.map((s) => [s, { state: 'pending', note: '', t0: null, t1: null }])),
+    log: [], cost: {}, total: 0, files: new Map(), checks: [], fixes: [], playtests: [], triage: null, plan: null,
+    questions: null, ended: null, lastT: 0, firstSeen: Date.now(), report: null, calls: null, preview: null, previewErr: null, previewBusy: false,
+    stamp: Date.now(),
+  };
+}
+
+// ── events → state ──────────────────────────────────────────────────────────
+function step(name, state, t, note) {
+  const s = S.steps[name];
+  if (state === 'active' && s.t0 == null) s.t0 = t;
+  if (state !== 'active') s.t1 = t;
+  s.state = state;
+  if (note !== undefined) s.note = note;
+}
+function log(t, text, cls, key) {
+  const last = S.log[S.log.length - 1];
+  if (key && last && last.key === key) { last.text = text; last.t = t; return; }
+  S.log.push({ t, text, cls, key });
+}
+function fmtKV(p) {
+  return Object.entries(p).filter(([k]) => !['step', 'status', 't', 'e'].includes(k)).map(([k, v]) => `${k}=${Array.isArray(v) ? v.join(',') : typeof v === 'object' && v !== null ? JSON.stringify(v) : v}`).join(' ');
+}
+
+function handle(ev) {
+  const t = ev.t >= 0 ? ev.t : S.lastT;
+  S.lastT = Math.max(S.lastT, t);
+  const e = ev.e;
+  if (e === 'stage') {
+    const n = ev.name;
+    log(t, `▶ ${n}${ev.status ? ` (${ev.status})` : ''}`, 'st');
+    if (n === 'triage' || n === 'plan' || n === 'config' || n === 'code') step(n, 'active', t);
+    if (n === 'checks') { step('code', 'done', t, `${[...S.files.values()].length} files written`); step('checks', 'active', t); }
+    if (n === 'playtest') { step('checks', 'done', t); step('fixer', S.steps.fixer.state === 'pending' ? 'pending' : 'done', t); step('playtest', 'active', t); }
+    if (n === 'smoke' || n === 'replay') S.steps.playtest.note = n;
+  } else if (e === 'costUpdate') {
+    S.cost[ev.step] = (S.cost[ev.step] ?? 0) + ev.usd;
+    S.total = ev.total;
+    log(t, `  $ ${String(ev.step).padEnd(22)} +$${ev.usd.toFixed(4)}  total $${ev.total.toFixed(3)}`, 'cost');
+  } else if (e === 'fileGenerated') {
+    const prev = S.files.get(ev.path);
+    S.files.set(ev.path, { bytes: ev.bytes, step: ev.step, writes: (prev?.writes ?? 0) + 1 });
+    log(t, `  + ${ev.path} (${ev.bytes} B, ${ev.step})`, 'file');
+  } else if (e === 'nodeProgress') {
+    const st = ev.status;
+    if (st === 'streaming') {
+      const what = ev.step === 'plan' ? 'plan' : ev.step === 'fixer' ? `fix ${ev.kind} ${ev.round}` : ev.label;
+      log(t, `  … ${what}: ${ev.chars.toLocaleString()} characters written`, 'ts', `stream-${ev.step}-${ev.label ?? ''}-${ev.round ?? ''}`);
+      if (S.steps[ev.step]) S.steps[ev.step].note = `writing… ${Math.round(ev.chars / 1000)}k chars`;
+    } else if (st === 'detail') {
+      if (ev.step === 'triage') S.triage = ev;
+      if (ev.step === 'plan') S.plan = ev;
+      if (ev.step === 'checks') S.checks.push({ t, ok: ev.ok, errors: ev.errors ?? [], warnings: ev.warnings ?? [], restored: ev.restored ?? [] });
+      if (ev.step === 'playtest') S.playtests.push(ev);
+    } else {
+      log(t, `  · ${ev.step} ${st}${fmtKV(ev) ? ' ' + fmtKV(ev) : ''}`, ev.ok === false || ev.passed === false ? 'err' : (ev.ok === true || ev.passed === true ? 'okl' : ''));
+      if (ev.step === 'triage' && st === 'done') step('triage', ev.supported === false ? 'failed' : 'done', t, `${ev.style} · ${ev.clarity}`);
+      if (ev.step === 'plan' && st === 'done') step('plan', 'done', t, `${ev.title} · ${ev.levels} level(s)`);
+      if (ev.step === 'config' && st === 'done') step('config', 'done', t, 'start screen ready');
+      if (ev.step === 'code' && st === 'start') S.steps.code.note = `call ${ev.call}/${ev.of}: ${ev.label}`;
+      if (ev.step === 'code' && st === 'missing') S.steps.code.note = `asking for missing: ${ev.files.join(', ')}`;
+      if (ev.step === 'checks' && st === 'start') step('checks', 'active', t, 'tsc + check:game…');
+      if (ev.step === 'checks' && st === 'done') step('checks', ev.ok ? 'done' : 'warn', t, ev.ok ? 'clean' : `${ev.errors} error(s)`);
+      if (ev.step === 'fixer' && st === 'start') { S.fixes.push({ kind: ev.kind, round: ev.round, model: ev.model, errors: ev.errors, files: [], undone: null, t }); step('fixer', 'active', t, `${ev.kind} round ${ev.round} (${ev.model})`); }
+      if (ev.step === 'fixer' && st === 'done') { const f = S.fixes[S.fixes.length - 1]; if (f) f.files = ev.files; step('fixer', 'done', t, `${S.fixes.length} round(s)`); }
+      if (ev.step === 'fixer' && st === 'undone') { const f = S.fixes.find((x) => x.kind === ev.kind && x.round === ev.round); if (f) f.undone = ev; }
+      if (ev.step === 'playtest' && st === 'queued') S.steps.playtest.note = 'waiting for another playtest';
+      if (ev.step === 'playtest' && st === 'start') step('playtest', 'active', t, `round ${ev.round}`);
+      if (ev.step === 'playtest' && st === 'done') step('playtest', ev.passed ? 'done' : 'warn', t, ev.passed ? 'passed' : 'failed');
+    }
+  } else if (e === 'questions') {
+    S.questions = ev.questions;
+    log(t, `? triage asks ${ev.questions.length} question(s) — answer them above`, 'q');
+  } else if (e === 'end') {
+    S.ended = { status: ev.status, error: ev.error };
+    log(t, `■ finished: ${ev.status}${ev.error ? ' — ' + ev.error : ''}`, ev.status === 'playable' || ev.status === 'compiles' ? 'okl' : 'err');
+    for (const n of STEPS) if (S.steps[n].state === 'active') step(n, 'warn', t, 'stopped');
+    if (S.steps.fixer.state === 'pending' && S.steps.checks.state === 'done') S.steps.fixer.note = 'not needed';
+    const good = ev.status === 'playable' || ev.status === 'compiles';
+    step('done', good ? 'done' : 'failed', t, ev.status);
+    if (es) { es.close(); es = null; }
+    loadAfterEnd();
+  }
+  queueRender();
+}
+
+async function loadAfterEnd() {
+  const id = S.id;
+  const [report, plan, calls] = await Promise.all([
+    fetch(`/api/runs/${id}/report`).then((r) => r.json()).catch(() => null),
+    S.plan ? null : fetch(`/api/runs/${id}/plan`).then((r) => r.json()).catch(() => null),
+    fetch(`/api/runs/${id}/calls`).then((r) => r.json()).catch(() => []),
+  ]);
+  if (!S || S.id !== id) return;
+  S.report = report;
+  S.calls = calls;
+  S.stamp = Date.now();
+  if (!S.plan && plan?.config) S.plan = { title: plan.config.title, tagline: plan.config.tagline, style: plan.config.style, orientation: plan.config.orientation, levels: plan.config.levels, coreLoop: plan.design?.coreLoop, files: plan.files?.map((f) => f.path), choices: plan.choices };
+  if (report?.failedStep && S.steps[report.failedStep]) step(report.failedStep, 'failed', S.lastT, S.steps[report.failedStep].note || 'failed here');
+  if (report && !S.total) S.total = report.cost?.totalUsd ?? 0;
+  queueRender();
+  refreshRuns();
+}
+
+// ── rendering ───────────────────────────────────────────────────────────────
+function queueRender() { if (!renderQueued) { renderQueued = true; requestAnimationFrame(() => { renderQueued = false; render(); }); } }
+
+function render() {
+  if (!S) return;
+  const main = $('#main');
+  if (!main.querySelector('.head')) main.innerHTML = skeleton();
+  const r = runs.find((x) => x.id === S.id);
+  const status = S.ended ? S.ended.status : (r?.status === 'running' || !S.ended ? 'running' : r?.status ?? 'unknown');
+  const elapsed = S.ended ? (S.report?.times?.total ?? S.lastT) : (Date.now() - S.firstSeen + (S.firstLiveT ?? 0));
+  $('#h-title').textContent = S.plan?.title ?? r?.title ?? 'New game';
+  $('#h-chip').className = `chip ${status}`;
+  $('#h-chip').textContent = status;
+  $('#h-stats').innerHTML = `cost <b>${usd(S.total || S.report?.cost?.totalUsd)}</b> · time <b>${mmss(elapsed)}</b>${S.plan ? ` · ${esc(S.plan.style)} · ${S.plan.levels} level(s) · ${esc(S.plan.orientation)}` : ''} · <span class="mono">${esc(S.id)}</span>`;
+  $('#h-prompt').textContent = S.report?.prompt ?? r?.prompt ?? '';
+  const stopBtn = $('#h-stop');
+  stopBtn.classList.toggle('hidden', !!S.ended || r?.status !== 'running');
+  stopBtn.disabled = !!S.stopping;
+  stopBtn.textContent = S.stopping ? 'Stopping…' : '■ Stop run';
+  $('#steps').innerHTML = STEPS.map((n) => {
+    const s = S.steps[n];
+    const dur = s.t0 != null && s.t1 != null && s.t1 >= s.t0 ? ` · ${mmss(s.t1 - s.t0)}` : '';
+    return `<div class="step ${s.state}"><div class="n">${LABEL[n]}</div><div class="d" title="${esc(s.note)}">${esc(s.note)}${dur}</div></div>`;
+  }).join('');
+  renderQuestions();
+  renderLog();
+  renderResult();
+  renderPlay();
+  renderTriagePlan();
+  renderCost();
+  renderChecks();
+  renderPlaytest();
+  renderFiles();
+  renderShots();
+  renderCalls();
+}
+
+async function stopRun() {
+  if (!S || S.ended || !confirm('Stop this run? The AI call in progress is cancelled; what was spent so far is kept in the report.')) return;
+  S.stopping = true; queueRender();
+  await fetch(`/api/runs/${S.id}/stop`, { method: 'POST' }).catch(() => {});
+}
+
+function skeleton() {
+  return `
+  <div class="head">
+    <div class="row"><h2 id="h-title"></h2><span id="h-chip" class="chip"></span><span class="stat" id="h-stats"></span><button class="danger hidden" id="h-stop" title="Cancel the AI call in flight and kill running checks/playtests">■ Stop run</button></div>
+    <div class="prompt" id="h-prompt" title="click to expand"></div>
+    <div class="steps" id="steps"></div>
+  </div>
+  <div class="body">
+    <div class="col">
+      <div class="card hidden" id="c-questions"></div>
+      <div class="card hidden" id="c-result"></div>
+      <div class="card hidden" id="c-play"></div>
+      <div class="card"><h3>Live log <span class="small muted" id="log-n"></span></h3><div class="log" id="log"></div></div>
+      <div class="card hidden" id="c-calls"></div>
+    </div>
+    <div class="col">
+      <div class="card hidden" id="c-plan"></div>
+      <div class="card hidden" id="c-cost"></div>
+      <div class="card hidden" id="c-checks"></div>
+      <div class="card hidden" id="c-playtest"></div>
+      <div class="card hidden" id="c-shots"></div>
+      <div class="card hidden" id="c-files"></div>
+    </div>
+  </div>`;
+}
+
+function show(id, html) { const el = $(id); if (!html) { el.classList.add('hidden'); return; } el.classList.remove('hidden'); if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; } }
+
+function renderLog() {
+  const el = $('#log');
+  const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 30;
+  el.innerHTML = S.log.map((l) => `<span class="ts">[${mmss(l.t)}]</span> <span class="${l.cls ?? ''}">${esc(l.text)}</span>`).join('\n');
+  $('#log-n').textContent = `${S.log.length} lines`;
+  if (atBottom) el.scrollTop = el.scrollHeight;
+}
+
+function renderQuestions() {
+  if (!S.questions) return show('#c-questions', '');
+  const qs = S.questions.map((q) => `<div class="q"><div>${esc(q.question)}</div><select data-q="${esc(q.id)}">${q.options.map((o) => `<option ${o === q.default ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></div>`).join('');
+  show('#c-questions', `<h3>A few quick questions</h3><form class="qform" id="qform">${qs}<div class="row-actions"><button class="primary" type="submit">Continue</button><span class="small muted">Defaults are pre-selected; unanswered after 15 min → defaults.</span></div></form>`);
+  $('#qform').onsubmit = async (e) => {
+    e.preventDefault();
+    const answers = {};
+    for (const s of document.querySelectorAll('#qform select')) answers[s.dataset.q] = s.value;
+    const res = await fetch(`/api/runs/${S.id}/answers`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ answers }) });
+    if (res.ok) { S.questions = null; queueRender(); }
+  };
+}
+
+function renderResult() {
+  const r = S.report;
+  if (!S.ended) return show('#c-result', '');
+  if (!r) return show('#c-result', `<h3>Result</h3><div class="muted">loading report…</div>`);
+  const good = r.status === 'playable' || r.status === 'compiles';
+  const pt = r.playtest;
+  const ptLine = pt ? `smoke ${pt.smoke?.pass ? '<span class="ok">pass</span>' : '<span class="bad">FAIL</span>'} (${pt.smoke?.avgFps ?? '—'} fps)${pt.replay ? ` · replay ${pt.replay.pass ? '<span class="ok">pass</span>' : '<span class="bad">FAIL</span>'} ${pt.replay.levels.map((l) => `L${l.level}:${l.completed ? '✓' : '✗'}`).join(' ')}` : ''}` : '—';
+  show('#c-result', `<h3>Result <span class="chip ${r.status}">${esc(r.status)}</span></h3>
+    ${r.failure ? `<div class="failbox">${r.failedStep ? `<b>Failed at ${esc(r.failedStep)}:</b> ` : ''}${esc(r.failure)}</div>` : ''}
+    <div class="kv" style="margin-top:8px">
+      <div>first try</div><div>${r.firstTry ? '<span class="ok">yes</span>' : 'no'} · fixer rounds: static ${r.fixerRounds.static}, runtime ${r.fixerRounds.runtime}${r.undoneRounds?.length ? ` · ${r.undoneRounds.length} undone` : ''}</div>
+      <div>cost</div><div>${usd(r.cost.totalUsd)}</div>
+      <div>times</div><div>start screen ${r.times.t_startScreen ? mmss(r.times.t_startScreen) : '—'} · ${good ? (r.status === 'playable' ? 'playable' : 'compiles') + ' ' + mmss(r.times.t_playable ?? r.times.total) : 'total ' + mmss(r.times.total)}</div>
+      <div>playtest</div><div>${ptLine}</div>
+      ${r.lockedRestored?.length ? `<div>restored</div><div class="mono">${esc(r.lockedRestored.join(', '))}</div>` : ''}
+      <div>folder</div><div class="mono">runs/${esc(r.id)}</div>
+    </div>`);
+}
+
+function renderPlay() {
+  const r = runs.find((x) => x.id === S.id);
+  if (!S.ended || !r?.hasApp || S.report?.status === 'unsupported') return show('#c-play', '');
+  const orient = S.plan?.orientation === 'portrait' ? 'portrait' : 'landscape';
+  const body = S.preview
+    ? `<iframe class="frame ${orient}" src="${esc(S.preview)}" allow="autoplay; fullscreen; gamepad" title="game"></iframe>
+       <div class="row-actions"><a href="${esc(S.preview)}" target="_blank" rel="noopener">open in a new tab ↗</a><button id="p-stop">Stop game server</button><span class="small muted">Click the game first so it gets keyboard focus.</span></div>`
+    : `<div class="row-actions"><button class="primary" id="p-start" ${S.previewBusy ? 'disabled' : ''}>${S.previewBusy ? 'Starting the game server…' : '▶ Play this game'}</button>
+       <span class="small muted">${S.previewBusy ? 'first start compiles the game (≈10–40 s)' : 'starts its dev server on a free port'}</span></div>
+       ${S.previewErr ? `<div class="failbox">${esc(S.previewErr)}</div>` : ''}`;
+  show('#c-play', `<h3>Play</h3><div class="play">${body}</div>`);
+  const start = $('#p-start');
+  if (start) start.onclick = async () => {
+    S.previewBusy = true; S.previewErr = null; queueRender();
+    const id = S.id;
+    const res = await fetch(`/api/runs/${id}/preview`, { method: 'POST' }).then((x) => x.json()).catch((e) => ({ error: String(e) }));
+    if (!S || S.id !== id) return;
+    S.previewBusy = false;
+    if (res.url) S.preview = res.url; else S.previewErr = res.error ?? 'could not start';
+    queueRender();
+  };
+  const stop = $('#p-stop');
+  if (stop) stop.onclick = async () => { await fetch(`/api/runs/${S.id}/preview`, { method: 'DELETE' }); S.preview = null; queueRender(); };
+}
+
+function renderTriagePlan() {
+  const t = S.triage;
+  const p = S.plan;
+  if (!t && !p) return show('#c-plan', '');
+  let html = '<h3>Triage &amp; plan</h3>';
+  if (t) {
+    html += `<div class="kv"><div>supported</div><div>${t.supported ? '<span class="ok">yes</span>' : '<span class="bad">no</span>'}</div><div>style</div><div>${esc(t.style)}</div><div>clarity</div><div>${esc(t.clarity)}${t.questions?.length ? ` · ${t.questions.length} question(s)` : ''}</div>${t.addons?.length ? `<div>add-ons</div><div>${esc(t.addons.join(', '))}</div>` : ''}${t.reason ? `<div>reason</div><div>${esc(t.reason)}</div>` : ''}${t.offer ? `<div>offer</div><div>${esc(t.offer)}</div>` : ''}</div>`;
+  }
+  if (p) {
+    html += `<div class="round"><div style="font-weight:600;font-size:15px">${esc(p.title)}</div>${p.tagline ? `<div class="muted">${esc(p.tagline)}</div>` : ''}
+      ${p.coreLoop ? `<div style="margin-top:6px">${esc(p.coreLoop)}</div>` : ''}
+      ${p.choices?.length ? `<div class="small muted" style="margin-top:8px">Choices the AI made for you</div><ul class="tight">${p.choices.map((c) => `<li>${esc(c)}</li>`).join('')}</ul>` : ''}</div>`;
+  }
+  show('#c-plan', html);
+}
+
+function renderCost() {
+  const entries = Object.entries(S.cost).length ? Object.entries(S.cost) : Object.entries(S.report?.cost?.byStep ?? {}).map(([k, v]) => [k, v.usd]);
+  if (!entries.length) return show('#c-cost', '');
+  const max = Math.max(...entries.map(([, v]) => v));
+  const total = entries.reduce((a, [, v]) => a + v, 0);
+  show('#c-cost', `<h3>Cost by step <span class="mono">${usd(total)}</span></h3><table>${entries.map(([k, v]) => `<tr><td class="mono">${esc(k)}</td><td style="width:45%"><div class="bar" style="width:${Math.max(2, (100 * v) / max)}%"></div></td><td class="num">${usd(v)}</td></tr>`).join('')}</table>`);
+}
+
+function renderChecks() {
+  const rounds = S.checks.length ? S.checks : (S.report && S.report.lastErrors?.length && !['playable', 'compiles'].includes(S.report.status) && S.report.failedStep === 'checks' ? [{ ok: false, errors: S.report.lastErrors, warnings: [], restored: [] }] : []);
+  if (!rounds.length && !S.fixes.length) return show('#c-checks', '');
+  const fixes = [...S.fixes];
+  let html = '<h3>Checks &amp; fixes</h3>';
+  rounds.forEach((c, i) => {
+    html += `<div class="round"><div><b>Check ${i + 1}</b>: ${c.ok ? '<span class="ok">clean</span>' : `<span class="warnc">${c.errors.length} error(s)</span>`}${c.restored?.length ? ` · <span class="warnc">restored locked: ${esc(c.restored.join(', '))}</span>` : ''}</div>`;
+    if (!c.ok) {
+      const groups = {};
+      for (const e of c.errors) (groups[e.rule] ??= []).push(e);
+      html += `<div class="small muted">${Object.entries(groups).map(([k, v]) => `${esc(k)} ×${v.length}`).join(' · ')}</div>`;
+      html += c.errors.slice(0, 12).map((e) => `<div class="errline"><b>${esc(e.rule)}</b> ${esc(e.file)}${e.line ? ':' + e.line : ''} — ${esc(e.message)}</div>`).join('');
+      if (c.errors.length > 12) html += `<div class="small muted">… ${c.errors.length - 12} more</div>`;
+    }
+    const f = fixes.shift();
+    if (f) html += fixHtml(f);
+    html += '</div>';
+  });
+  for (const f of fixes) html += `<div class="round">${fixHtml(f)}</div>`;
+  show('#c-checks', html);
+}
+function fixHtml(f) {
+  return `<div style="margin-top:6px">↳ <b>Fix ${esc(f.kind)} round ${f.round}</b> (${esc(f.model)}${f.errors ? `, ${f.errors} error(s)` : ''}) → ${f.files.length ? `<span class="mono">${esc(f.files.join(', '))}</span>` : '<span class="muted">working…</span>'}${f.undone ? ` <span class="bad">· undone: made it worse (${f.undone.before} → ${f.undone.after} errors)</span>` : ''}</div>`;
+}
+
+function renderPlaytest() {
+  let rounds = S.playtests;
+  if (!rounds.length && S.report?.playtest) {
+    const p = S.report.playtest;
+    rounds = [{ round: (p.rounds ?? 1) - 1, passed: p.passed, smoke: p.smoke, replay: p.replay && { pass: p.replay.pass, levels: p.replay.levels, errors: p.replay.errors } }];
+  }
+  if (!rounds.length) return show('#c-playtest', '');
+  let html = '<h3>Playtest</h3>';
+  for (const p of rounds) {
+    const sm = p.smoke;
+    html += `<div class="round"><div><b>Round ${p.round}</b>: ${p.passed ? '<span class="ok">passed</span>' : '<span class="bad">failed</span>'}</div>`;
+    html += sm ? `<div>smoke ${sm.pass ? '<span class="ok">pass</span>' : '<span class="bad">fail</span>'} · ${sm.avgFps} fps avg · p95 ${sm.p95Ms} ms · ${sm.over25} slow frames</div>` : '<div class="bad">smoke produced no report</div>';
+    if (sm?.failedChecks?.length) html += `<ul class="tight">${sm.failedChecks.map((c) => `<li class="bad">${esc(CHECK_MEANING[c] ?? c)}</li>`).join('')}</ul>`;
+    if (sm?.errors?.length) html += sm.errors.map((e) => `<div class="errline">${esc(e)}</div>`).join('');
+    if (p.replay) {
+      html += `<div style="margin-top:4px">level replays: ${p.replay.levels.map((l) => `<span class="${l.completed ? 'ok' : 'bad'}">L${l.level} ${l.completed ? '✓' : '✗'}</span>`).join(' · ') || '—'}</div>`;
+      for (const l of p.replay.levels.filter((x) => !x.completed)) html += `<div class="errline">L${l.level}: ${esc(l.reasons.join(' | '))}</div>`;
+      for (const e of p.replay.errors ?? []) html += `<div class="errline">${esc(e)}</div>`;
+    } else html += '<div class="small muted">no level replays (no solutions needed)</div>';
+    html += '</div>';
+  }
+  show('#c-playtest', html);
+}
+
+function renderFiles() {
+  if (!S.files.size) return show('#c-files', '');
+  const rows = [...S.files.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+  show('#c-files', `<h3>Files <span class="small muted">${rows.length}</span></h3><table><tr><th>file</th><th>last written by</th><th class="num">size</th></tr>${rows.map(([p, f]) => `<tr><td class="mono">${esc(p.replace('src/game/', ''))}${f.writes > 1 ? ` <span class="small muted">×${f.writes}</span>` : ''}</td><td class="small muted">${esc(f.step)}</td><td class="num">${kb(f.bytes)}</td></tr>`).join('')}</table>`);
+}
+
+function renderShots() {
+  const done = !!S.ended;
+  const cfg = S.steps.config.state === 'done' || !!S.report?.times?.t_startScreen;
+  if (!cfg) return show('#c-shots', '');
+  const q = `&v=${S.stamp}`;
+  const shots = [['start-screen.png', 'start screen (from the plan)']];
+  if (done) shots.push(['app/smoke-artifacts/normal-a.png', 'smoke test, while playing'], ['app/smoke-artifacts/normal-b.png', '1 s later']);
+  show('#c-shots', `<h3>Screenshots</h3><div class="shots">${shots.map(([p, c]) => `<figure><a href="/api/runs/${esc(S.id)}/file?path=${encodeURIComponent(p)}" target="_blank"><img src="/api/runs/${esc(S.id)}/file?path=${encodeURIComponent(p)}${q}" alt="${esc(c)}" onerror="this.closest('figure').remove()"></a><figcaption>${esc(c)}</figcaption></figure>`).join('')}</div>`);
+}
+
+function renderCalls() {
+  if (!S.calls?.length) return show('#c-calls', '');
+  show('#c-calls', `<h3>AI calls <span class="small muted">every request + response, secrets removed</span></h3><table><tr><th>call</th><th>model</th><th class="num">time</th><th class="num">in / out tok</th><th class="num">cost</th></tr>${S.calls.map((c) => `<tr><td class="mono"><a href="/api/runs/${esc(S.id)}/file?path=${encodeURIComponent('calls/' + c.file)}" target="_blank">${esc(c.file.replace('.json', ''))}</a>${c.attempt ? ' <span class="small muted">retry</span>' : ''}${c.problem ? `<div class="small warnc">${esc(String(c.problem).slice(0, 160))}</div>` : ''}</td><td class="small">${esc(c.role ?? '')}</td><td class="num">${c.ms != null ? mmss(c.ms) : '—'}</td><td class="num">${c.input ?? '—'} / ${c.output ?? '—'}${c.cacheRead ? `<div class="small muted">cache ${c.cacheRead}</div>` : ''}</td><td class="num">${usd(c.usd)}</td></tr>`).join('')}</table>`);
+}
+
+// ── runs list, selection, new runs ──────────────────────────────────────────
+async function refreshRuns() {
+  runs = await fetch('/api/runs').then((r) => r.json()).catch(() => runs);
+  const el = $('#runs');
+  const fmtDate = (s) => { const d = new Date(s); return isNaN(d) ? '' : d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }); };
+  el.innerHTML = `<h2>Runs (${runs.length})</h2>` + (runs.length ? runs.map((r) => `
+    <div class="runitem ${S?.id === r.id ? 'sel' : ''}" data-id="${esc(r.id)}">
+      <div class="t">${esc(r.title ?? r.prompt ?? r.id)}</div>
+      <div class="m"><span class="chip ${esc(r.status)}">${esc(r.status)}${r.failedStep ? ' @' + esc(r.failedStep) : ''}</span>${r.style ? `<span>${esc(r.style)}</span>` : ''}<span>${usd(r.costUsd)}</span>${r.totalMs ? `<span>${mmss(r.totalMs)}</span>` : ''}<span>${fmtDate(r.startedAt)}</span>${r.testId ? `<span>test ${esc(r.testId)}</span>` : ''}</div>
+    </div>`).join('') : '<div class="small muted" style="padding:8px">No runs yet.</div>');
+  for (const it of el.querySelectorAll('.runitem')) it.onclick = () => select(it.dataset.id);
+  if (S) queueRender();
+}
+
+function select(id) {
+  if (es) { es.close(); es = null; }
+  S = newState(id);
+  const r = runs.find((x) => x.id === id);
+  if (r?.preview) S.preview = r.preview;
+  if (location.hash.slice(1) !== id) history.replaceState(null, '', '#' + id);
+  $('#main').innerHTML = skeleton();
+  $('#h-prompt').onclick = (e) => e.currentTarget.classList.toggle('open');
+  $('#h-stop').onclick = stopRun;
+  es = new EventSource(`/api/runs/${encodeURIComponent(id)}/events`);
+  let first = true;
+  es.onmessage = (m) => {
+    if (!S || S.id !== id) return;
+    const ev = JSON.parse(m.data);
+    if (first && ev.t >= 0) { S.firstSeen = Date.now() - ev.t; first = false; }
+    handle(ev);
+  };
+  es.onerror = () => { if (es && S && !S.ended) { es.close(); es = null; log(S.lastT, '(connection to the UI server lost — reload the page)', 'err'); queueRender(); } };
+  refreshRuns();
+}
+
+$('#newrun').onsubmit = async (e) => {
+  e.preventDefault();
+  const prompt = $('#prompt').value.trim();
+  if (!prompt) { $('#prompt').focus(); return; }
+  $('#go').disabled = true; $('#go').textContent = 'Starting…';
+  try {
+    const res = await fetch('/api/runs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, playtest: $('#opt-playtest').checked, screens: $('#opt-screens').checked, keep: $('#opt-keep').checked }) });
+    const j = await res.json();
+    if (!res.ok) throw new Error(j.error ?? 'failed');
+    await refreshRuns();
+    select(j.id);
+  } catch (err) {
+    alert('Could not start: ' + err.message);
+  } finally {
+    $('#go').disabled = false; $('#go').textContent = 'Generate game';
+  }
+};
+
+fetch('/api/info').then((r) => r.json()).then((i) => { $('#info').textContent = `local · sonnet ${i.models.sonnet} · haiku ${i.models.haiku} · cap $${i.costCap}/run`; }).catch(() => {});
+refreshRuns().then(() => { const h = location.hash.slice(1); if (h && runs.some((r) => r.id === h)) select(h); });
+window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (h && (!S || S.id !== h) && runs.some((r) => r.id === h)) select(h); });
+tick = setInterval(() => { if (S && !S.ended) queueRender(); }, 1000);
+setInterval(() => refreshRuns(), 5000);
+</script>
+</body>
+</html>

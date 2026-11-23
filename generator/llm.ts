@@ -11,7 +11,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import Anthropic from '@anthropic-ai/sdk';
 import type { z } from 'zod/v4';
-import { CostCapError, type RunContext } from './context';
+import { CancelledError, CostCapError, type RunContext } from './context';
 import type { ModelRole } from './pricing';
 import { toolSchema } from './schemas';
 
@@ -114,7 +114,8 @@ export async function callStructured<T>(ctx: RunContext, call: StructuredCall<T>
     const t0 = Date.now();
     let message: Anthropic.Message;
     try {
-      const stream = getClient().messages.stream(request);
+      ctx.checkCancelled();
+      const stream = getClient().messages.stream(request, { signal: ctx.options.signal });
       // Count raw JSON characters. Never read the snapshot here: it is parsed lazily, and with eager input
       // streaming the JSON is not validated server-side, so a stray control character would throw inside the
       // stream's event handler and kill the whole call.
@@ -122,6 +123,7 @@ export async function callStructured<T>(ctx: RunContext, call: StructuredCall<T>
       if (call.onProgress) stream.on('inputJson', (delta) => { chars += delta.length; call.onProgress!(chars); });
       message = materializeToolInputs(await stream.finalMessage());
     } catch (err) {
+      if (ctx.options.signal?.aborted || err instanceof Anthropic.APIUserAbortError) throw new CancelledError();
       if (forced && err instanceof Anthropic.BadRequestError && /tool_choice/i.test(err.message)) {
         forcedUnsupported.add(model);
         attempt--;

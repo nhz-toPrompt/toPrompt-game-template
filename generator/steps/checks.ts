@@ -48,8 +48,8 @@ export async function step(_input: Record<string, never>, ctx: RunContext): Prom
   if (restored.length) ctx.emit('nodeProgress', { step: 'checks', status: 'restored-locked', files: restored });
 
   const [tsc, cg] = await Promise.all([
-    exec('pnpm', ['exec', 'tsc', '--noEmit', '--pretty', 'false'], ctx.appDir),
-    exec('pnpm', ['-s', 'check:game', '--json', '--no-typecheck'], ctx.appDir),
+    exec('pnpm', ['exec', 'tsc', '--noEmit', '--pretty', 'false'], ctx.appDir, undefined, ctx.options.signal),
+    exec('pnpm', ['-s', 'check:game', '--json', '--no-typecheck'], ctx.appDir, undefined, ctx.options.signal),
   ]);
   const errors: CheckError[] = parseTsc(tsc.stdout + tsc.stderr);
   const warnings: CheckError[] = [];

@@ -6,7 +6,7 @@
  */
 import { appendFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { CostCapError, RunContext, type RunOptions } from './context';
+import { CancelledError, CostCapError, RunContext, type RunOptions } from './context';
 import type { CheckError, GamePlan, TriageResult } from './schemas';
 import * as checks from './steps/checks';
 import * as code from './steps/code';
@@ -21,7 +21,7 @@ export const REPO_ROOT = resolve(__dirname, '..');
 const MAX_STATIC_ROUNDS = 3;
 const MAX_RUNTIME_ROUNDS = 2;
 
-export type RunStatus = 'playable' | 'compiles' | 'failed' | 'unsupported' | 'cost_cap' | 'error';
+export type RunStatus = 'playable' | 'compiles' | 'failed' | 'unsupported' | 'cost_cap' | 'cancelled' | 'error';
 
 export interface RunRequest {
   prompt: string;
@@ -31,6 +31,8 @@ export interface RunRequest {
   /** Interactive answers (single-run mode); receives the questions, returns answers. */
   ask?: (t: TriageResult) => Promise<Record<string, string>>;
   label?: string;
+  /** Called once with the run id and folder, before the first step (the UI uses it to follow the run). */
+  onStart?: (id: string, runDir: string) => void;
 }
 
 export interface RunReport {
@@ -67,6 +69,7 @@ export async function runOne(req: RunRequest, options: RunOptions, onEvent?: (e:
   const id = newRunId(req.testId);
   const runDir = join(REPO_ROOT, 'runs', id);
   mkdirSync(runDir, { recursive: true });
+  req.onStart?.(id, runDir);
   const ws = new Workspace();
   const ctx = new RunContext(id, runDir, join(runDir, 'app'), REPO_ROOT, ws, options);
   const t0 = Date.now();
@@ -85,11 +88,13 @@ export async function runOne(req: RunRequest, options: RunOptions, onEvent?: (e:
   let current = 'triage';
 
   const runChecks = async () => {
+    ctx.checkCancelled();
     ws.flush(ctx.appDir);
     const c = await checks.step({}, ctx);
     report.lockedRestored.push(...c.restored);
     seen(c.errors);
     report.lastErrors = c.errors;
+    ctx.emit('nodeProgress', { step: 'checks', status: 'detail', ok: c.ok, errors: c.errors.slice(0, 40), warnings: c.warnings.slice(0, 20), restored: c.restored });
     return c;
   };
   /** Static fix rounds until checks pass or the budget (shared by the whole run) is used up.
@@ -97,6 +102,7 @@ export async function runOne(req: RunRequest, options: RunOptions, onEvent?: (e:
   const fixStatic = async (gp: GamePlan, c: checks.ChecksOutput) => {
     let undone: fixer.FixInput['undone'];
     while (!c.ok && report.fixerRounds.static < MAX_STATIC_ROUNDS) {
+      ctx.checkCancelled();
       current = 'fixer';
       report.fixerRounds.static++;
       const round = report.fixerRounds.static;
@@ -128,6 +134,7 @@ export async function runOne(req: RunRequest, options: RunOptions, onEvent?: (e:
       styleMatch: req.expectedStyle ? tri.style === req.expectedStyle : undefined,
       clarity: tri.clarity, questions: tri.questions.length, offer: tri.offer,
     };
+    ctx.emit('nodeProgress', { step: 'triage', status: 'detail', supported: tri.supported, style: tri.style, clarity: tri.clarity, reason: tri.reason, offer: tri.offer, addons: tri.addons, questions: tri.questions });
     if (!tri.supported) {
       report.status = 'unsupported';
       report.failure = `${tri.reason ?? ''} Offer: ${tri.offer ?? ''}`.trim();
@@ -137,20 +144,24 @@ export async function runOne(req: RunRequest, options: RunOptions, onEvent?: (e:
     const answers = triage.resolveAnswers(tri, given);
 
     // ② Plan
+    ctx.checkCancelled();
     current = 'plan';
     ctx.emit('stage', { name: 'plan' });
     const gp = await plan.step({ prompt: req.prompt, triage: tri, answers }, ctx);
     writeFileSync(join(runDir, 'plan.json'), JSON.stringify(gp, null, 2));
     report.plan = { title: gp.config.title, style: gp.config.style, levels: gp.config.levels, files: gp.files.length, solutionsRequired: gp.solutionsRequired };
     report.choices = gp.choices;
+    ctx.emit('nodeProgress', { step: 'plan', status: 'detail', title: gp.config.title, tagline: gp.config.tagline, style: gp.config.style, orientation: gp.config.orientation, levels: gp.config.levels, coreLoop: gp.design.coreLoop, files: gp.files.map((f) => f.path), choices: gp.choices, answers });
 
     // ③ Config → start screen
+    ctx.checkCancelled();
     current = 'config';
     ctx.emit('stage', { name: 'config' });
     await config.step({ plan: gp }, ctx);
     report.times.t_startScreen = Date.now() - t0;
 
     // ④ Code
+    ctx.checkCancelled();
     current = 'code';
     ctx.emit('stage', { name: 'code' });
     await code.step({ plan: gp }, ctx);
@@ -172,6 +183,7 @@ export async function runOne(req: RunRequest, options: RunOptions, onEvent?: (e:
     let pt = await playtest.step({ plan: gp, round: 0 }, ctx);
     while (!pt.passed && report.fixerRounds.runtime < MAX_RUNTIME_ROUNDS) {
       seen(runtimeCauses(pt));
+      ctx.checkCancelled();
       current = 'fixer';
       report.fixerRounds.runtime++;
       await fixer.step({ kind: 'runtime', round: report.fixerRounds.runtime, plan: gp, errors: [], runtimeReport: pt.report }, ctx);
@@ -192,7 +204,11 @@ export async function runOne(req: RunRequest, options: RunOptions, onEvent?: (e:
     report.firstTry = report.fixerRounds.static === 0 && report.fixerRounds.runtime === 0;
     return finish();
   } catch (e) {
-    if (e instanceof CostCapError) {
+    if (e instanceof CancelledError || options.signal?.aborted) {
+      report.status = 'cancelled';
+      report.failedStep = current;
+      report.failure = 'stopped on request';
+    } else if (e instanceof CostCapError) {
       report.status = 'cost_cap';
       report.failedStep = current;
       report.failure = e.message;

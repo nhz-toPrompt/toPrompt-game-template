@@ -18,10 +18,30 @@ Check the wiring with one tiny call per model: `pnpm gen:llm-check`.
 
 ## Run
 
+### In the browser (easiest)
+
+```bash
+pnpm gen:ui        # → http://127.0.0.1:4600
+```
+
+- **New game:** paste any prompt (no shell quoting), press Generate. Triage questions appear as a form (defaults pre-selected).
+- **Live view:** the pipeline (triage → plan → config → code → checks → fixer → playtest → result) with per-step time,
+  the same log lines as the terminal, cost by step, files as they are written, every check error per round and what each
+  fix round changed (and whether it was undone), smoke checks and level replays, screenshots, and every AI call
+  (tokens, cost, raw request/response JSON).
+- **Stop run:** cancels the AI call in flight and kills running checks/playtests; the run ends as `cancelled`.
+- **Play:** starts the generated game's dev server on a free port and embeds it (or open it in a new tab).
+- **History:** every run in `runs/` (including CLI and gen:test runs), rebuilt from its saved `events.jsonl`.
+
+Local only (binds 127.0.0.1); the API key never reaches the page. Ctrl+C stops the UI and any game previews.
+
+### In the terminal
+
 ```bash
 pnpm gen "A cat jumps across rooftops collecting fish. 3 levels."   # one run, live output
 pnpm gen "…" --answers '{"q1":"Endless"}' --screens --keep        # preset answers, start-screen PNG, keep node_modules
 pnpm gen "…" --no-playtest                                         # stop after checks (status "compiles")
+pnpm gen --prompt-file my-prompt.md --screens --keep                 # long prompts with quotes: put them in a file
 pnpm gen:test --label baseline                                     # the whole test set (30 builds + 3 triage cases); stops on the first failed build
 pnpm gen:test --label baseline --keep-going                        # … run every build even after failures
 pnpm gen:test --ids rooftop-cat,gem-match --concurrency 1 --budget 10
@@ -69,7 +89,7 @@ the call logs).
 ## Statuses
 
 `playable` (⑦ passed) · `compiles` (`--no-playtest`, checks passed — never called playable) · `failed` (with the failed step)
-· `unsupported` (triage) · `cost_cap` · `error` (exception; the step is recorded). Every run keeps its folder.
+· `unsupported` (triage) · `cost_cap` · `cancelled` (Stop in the UI) · `error` (exception; the step is recorded). Every run keeps its folder.
 
 ## Reading a run folder: `runs/<id>/`
 
