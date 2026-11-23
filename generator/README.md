@@ -57,7 +57,8 @@ Porting rules the code already follows:
   cost via `pricing.ts`, logs). In toPrompt this becomes the tracked wrapper that bills the user and enforces the cost cap.
   Streamed tool input is parsed once at the end (raw control characters inside strings are repaired; invalid JSON becomes the
   retry, never a crash).
-- `write_files` has a `notes` field before the files: the model reasons there, not in code comments. Files over 60 KB are
+- The fixer's `write_files` has a `notes` field before the files: diagnosis goes there, not into code comments. (Code calls
+  have no notes field: there the model used it to hand-simulate levels, 2–3× the time and cost.) Files over 60 KB are
   rejected; a path written twice in one reply keeps its last version.
 - Prompts live only in `prompts/*.md` (`---USER---` splits the static system part from the user template).
 

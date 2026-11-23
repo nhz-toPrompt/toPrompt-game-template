@@ -21,6 +21,6 @@ Real-time games (action, physics, pointer, story): write timed steps from the le
 
 The file is imported in Node.js: plain TypeScript only, and it must not import Phaser or any file that imports Phaser (rules classes in entities/ must be plain TypeScript for this).
 
-Write only data/solutions.ts in this call. Put any working-out in notes, never in comments.
+Write only data/solutions.ts in this call.
 ---USER---
 {{task}}

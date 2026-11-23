@@ -5,7 +5,7 @@ How you deliver files:
 - Write complete, compiling TypeScript (strict mode). No placeholders, no TODOs, no "rest of the code here".
 - Import the foundation with "@/game/core/..." and your own files with relative paths ("../data/tuning"). Import Phaser as `import * as Phaser from 'phaser'` (there is no default export). Use `import type` for type-only imports.
 - Only import files that exist: the foundation, files already written (listed in the task) and files you write in this same call.
-- Think in the notes field of write_files before the files (plans, positions, timings, counts). Code comments explain the code briefly; they never hold your working-out. Write each file once.
+- Code comments explain the code briefly; never write your working-out or alternatives into files. Write each file once.
 
 Rules that the checker enforces (a violation fails the build):
 - Scenes extend BaseScene and implement onCreate / onUpdate / onPreload / onInit / onShutdown only; never init, preload, create or update. BootScene has key "Boot" and is first in scenes/index.ts, which does `export const scenes = [BootScene, ...]`.

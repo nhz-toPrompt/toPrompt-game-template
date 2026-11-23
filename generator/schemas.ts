@@ -98,12 +98,18 @@ export const FileWrite = z.object({
   content: z.string(),
 });
 export type FileWrite = z.infer<typeof FileWrite>;
-/** notes comes first so the model reasons there (not in code comments) before it writes the files. */
-export const WriteFiles = z.object({
-  notes: z.string().optional().describe('Think here first: what you will write or change and why, and any working-out (positions, timings, counts). Never put this reasoning in code comments.'),
+/** Code calls: files only. (A notes field here made code calls 2–3× slower and costlier: the model used it to
+ *  hand-simulate levels the solver checks anyway — 53 KB of notes for 15 KB of files in one call.) */
+export const WriteFiles = z.object({ files: z.array(FileWrite).min(1) });
+export type WriteFiles = z.infer<typeof WriteFiles>;
+
+/** Fixer calls: notes first, so diagnosis happens there and not in the files (a runtime fix once wrote a 102 KB
+ *  solutions.ts of comment-reasoning and duplicated modules). */
+export const FixWriteFiles = z.object({
+  notes: z.string().optional().describe('Diagnose here first: what is wrong, the evidence (errors, trace), and the smallest change. Never put this reasoning in code comments.'),
   files: z.array(FileWrite).min(1),
 });
-export type WriteFiles = z.infer<typeof WriteFiles>;
+export type FixWriteFiles = z.infer<typeof FixWriteFiles>;
 
 // ── ⑤ Checks ──────────────────────────────────────────────────────────────────
 export const CheckError = z.object({

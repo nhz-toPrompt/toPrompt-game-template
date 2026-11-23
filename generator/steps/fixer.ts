@@ -8,7 +8,7 @@ import type { RunContext } from '../context';
 import { callStructured } from '../llm';
 import type { ModelRole } from '../pricing';
 import { loadPrompt, rulesDoc } from '../prompt-loader';
-import { WriteFiles, type CheckError, type GamePlan } from '../schemas';
+import { FixWriteFiles, type CheckError, type GamePlan } from '../schemas';
 import { isEditableGamePath, lastWins, writeProblems } from '../workspace';
 
 const GAME = 'src/game/';
@@ -110,7 +110,7 @@ export async function step(input: FixInput, ctx: RunContext): Promise<FixOutput>
     role: model,
     system: [{ text: rulesDoc(ctx.repoRoot), cache: true }, { text: p.system }],
     user: p.user,
-    tool: { name: 'write_files', description: 'Write the complete fixed files (paths relative to src/game/).', schema: WriteFiles },
+    tool: { name: 'write_files', description: 'Write the complete fixed files (paths relative to src/game/).', schema: FixWriteFiles },
     maxTokens: model === 'haiku' ? 32000 : 64000,
     onProgress: (chars) => {
       if (chars - lastReport >= 4000) { lastReport = chars; ctx.emit('nodeProgress', { step: 'fixer', status: 'streaming', kind: input.kind, round: input.round, chars }); }
