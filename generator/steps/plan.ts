@@ -50,8 +50,9 @@ export function validatePlan(g: GamePlan, t: TriageResult): string | null {
   for (const p of paths) if (!isEditableGamePath(p)) errs.push(`files: "${p}" is not an editable path (scenes/, entities/, data/ or art/ + .ts).`);
   for (const req of ['scenes/index.ts', 'scenes/BootScene.ts', 'data/tuning.ts']) if (!paths.includes(req)) errs.push(`files must include ${req}.`);
   for (const s of g.scenes) if (!paths.includes(s.file)) errs.push(`scene ${s.key}: its file "${s.file}" is missing from files[].`);
-  const needSolutions = c.levels > 1 || g.design.content.levels.length > 0;
-  if (needSolutions && !g.solutionsRequired) errs.push('solutionsRequired must be true for a game with levels.');
+  // Same rule as check:game R14: solutions are required for multi-level games; a single-level game decides
+  // (a winnable story or puzzle: yes; an endless score chase: no).
+  if (c.levels > 1 && !g.solutionsRequired) errs.push(`solutionsRequired must be true: config.levels is ${c.levels}.`);
   if (g.solutionsRequired && !paths.includes('data/solutions.ts')) errs.push('files must include data/solutions.ts when solutionsRequired.');
   if (c.levels > 1 && g.design.content.levels.length !== c.levels) errs.push(`config.levels is ${c.levels} but design.content.levels has ${g.design.content.levels.length} entries.`);
   const keys = c.hud.map((h) => h.key);
