@@ -115,8 +115,12 @@ export async function callStructured<T>(ctx: RunContext, call: StructuredCall<T>
     let message: Anthropic.Message;
     try {
       const stream = getClient().messages.stream(request);
-      if (call.onProgress) stream.on('inputJson', (_delta, snapshot) => call.onProgress!(JSON.stringify(snapshot ?? '').length));
-      message = await stream.finalMessage();
+      // Count raw JSON characters. Never read the snapshot here: it is parsed lazily, and with eager input
+      // streaming the JSON is not validated server-side, so a stray control character would throw inside the
+      // stream's event handler and kill the whole call.
+      let chars = 0;
+      if (call.onProgress) stream.on('inputJson', (delta) => { chars += delta.length; call.onProgress!(chars); });
+      message = materializeToolInputs(await stream.finalMessage());
     } catch (err) {
       if (forced && err instanceof Anthropic.BadRequestError && /tool_choice/i.test(err.message)) {
         forcedUnsupported.add(model);
@@ -131,7 +135,9 @@ export async function callStructured<T>(ctx: RunContext, call: StructuredCall<T>
 
     let problem: string | null = null;
     let data: T | null = null;
-    if (message.stop_reason === 'max_tokens') problem = `Your output was cut off at max_tokens (${call.maxTokens}). Call ${call.tool.name} again with a shorter, complete answer.`;
+    const badJson = (block as (Anthropic.ToolUseBlock & { [INVALID_JSON]?: string }) | undefined)?.[INVALID_JSON];
+    if (badJson) problem = `Your ${call.tool.name} input was not valid JSON (${badJson}). Call ${call.tool.name} again with valid JSON: escape newlines, tabs and quotes inside strings.`;
+    else if (message.stop_reason === 'max_tokens') problem = `Your output was cut off at max_tokens (${call.maxTokens}). Call ${call.tool.name} again with a shorter, complete answer.`;
     else if (!block) problem = `You must call the ${call.tool.name} tool.`;
     else {
       const parsed = call.tool.schema.safeParse(block.input);
@@ -159,6 +165,52 @@ export async function callStructured<T>(ctx: RunContext, call: StructuredCall<T>
     });
   }
   throw new LlmOutputError(`${call.step}: invalid output after retry — ${lastError.slice(0, 500)}`);
+}
+
+const INVALID_JSON = Symbol('invalidJson');
+
+/** Raw control characters inside JSON strings → escapes (what the model meant); other text unchanged. */
+export function repairJsonControlChars(json: string): string {
+  let out = '';
+  let inString = false;
+  let escaped = false;
+  for (const ch of json) {
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      else if (ch < ' ') { out += ch === '\n' ? '\\n' : ch === '\r' ? '\\r' : ch === '\t' ? '\\t' : `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`; continue; }
+    } else if (ch === '"') inString = true;
+    out += ch;
+  }
+  return out;
+}
+
+/**
+ * Replace the SDK's lazily parsed tool_use blocks with plain ones. Their JSON is parsed strictly here; JSON with
+ * raw control characters inside strings is repaired; anything still invalid is marked (→ one retry with the error)
+ * instead of throwing later while validating, logging or replaying the message.
+ */
+export function materializeToolInputs(message: Anthropic.Message): Anthropic.Message {
+  const content = message.content.map((b) => {
+    if (b.type !== 'tool_use') return b;
+    const raw = (b as unknown as Record<string, unknown>).__json_buf;
+    // Copy every field except the lazy `input` getter (spreading the block would run the parser).
+    const fields = Object.fromEntries(Object.keys(b).filter((k) => k !== 'input').map((k) => [k, (b as unknown as Record<string, unknown>)[k]]));
+    const plain = { ...fields, input: {} } as Anthropic.ToolUseBlock & { [INVALID_JSON]?: string };
+    if (typeof raw !== 'string') {
+      try { plain.input = b.input; } catch (e) { plain[INVALID_JSON] = (e as Error).message; }
+      return plain;
+    }
+    if (!raw.trim()) return plain;
+    try { plain.input = JSON.parse(raw); }
+    catch {
+      try { plain.input = JSON.parse(repairJsonControlChars(raw)); }
+      catch (e) { plain[INVALID_JSON] = (e as Error).message.slice(0, 200); }
+    }
+    return plain;
+  });
+  return { ...message, content } as Anthropic.Message;
 }
 
 function summarizeRequest(r: Anthropic.MessageCreateParamsNonStreaming) {
