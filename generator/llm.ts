@@ -5,7 +5,10 @@
  * - Prompt caching: large fixed system blocks marked cache_control ephemeral, always in the same order.
  * - Cost: usage → pricing.ts → RunContext (cap enforced there) → costUpdate.
  * - Logging: every request/response to runs/<id>/calls/NN-<step>.json (secrets removed).
- * - Streaming for every call (long outputs); eager tool-input streaming for live progress.
+ * - Streaming for every call (long outputs). No eager_input_streaming: with it the API sends the model's tool JSON
+ *   unvalidated, and the SDK strictly parses each tool_use block when it ends (content_block_stop) — one raw control
+ *   character in generated code threw inside the SDK and killed the call (twice: an ice run and a BMX run). Without
+ *   it the API buffers and validates the JSON; progress arrives in larger chunks.
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -92,7 +95,6 @@ export async function callStructured<T>(ctx: RunContext, call: StructuredCall<T>
     name: call.tool.name,
     description: call.tool.description,
     input_schema: toolSchema(call.tool.schema) as Anthropic.Tool.InputSchema,
-    eager_input_streaming: true,
   };
   const system: Anthropic.TextBlockParam[] = call.system.map((p) => ({
     type: 'text',
@@ -121,11 +123,14 @@ export async function callStructured<T>(ctx: RunContext, call: StructuredCall<T>
     try {
       ctx.checkCancelled();
       const stream = getClient().messages.stream(request, { signal: ctx.options.signal });
-      // Count raw JSON characters. Never read the snapshot here: it is parsed lazily, and with eager input
-      // streaming the JSON is not validated server-side, so a stray control character would throw inside the
-      // stream's event handler and kill the whole call.
+      // Progress from raw stream events. Never subscribe to 'inputJson': the SDK then parses the partial input on
+      // every delta (its lazy getter), which is wasted work at best and a crash on unvalidated JSON at worst.
       let chars = 0;
-      if (call.onProgress) stream.on('inputJson', (delta) => { chars += delta.length; call.onProgress!(chars); });
+      if (call.onProgress) {
+        stream.on('streamEvent', (ev) => {
+          if (ev.type === 'content_block_delta' && ev.delta.type === 'input_json_delta') { chars += ev.delta.partial_json.length; call.onProgress!(chars); }
+        });
+      }
       message = materializeToolInputs(await stream.finalMessage());
     } catch (err) {
       if (ctx.options.signal?.aborted || err instanceof Anthropic.APIUserAbortError) throw new CancelledError();
