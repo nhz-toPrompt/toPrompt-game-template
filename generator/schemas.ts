@@ -124,6 +124,27 @@ export const FixWriteFiles = z.object({
 });
 export type FixWriteFiles = z.infer<typeof FixWriteFiles>;
 
+// ── ⑦b Looks review (vision) ─────────────────────────────────────────────────
+const Score = z.number().int().min(1).max(5);
+export const LooksScores = z.object({
+  readability: Score.describe('player, hazards and pickups recognisable and easy to find at a glance'),
+  craft: Score.describe('objects built from parts, shaded toward one light, clean edges; no blobs, placeholder boxes or stray pixels'),
+  depth: Score.describe('layered background, detailed ground, the composition fills the screen'),
+  cohesion: Score.describe('one palette and light direction; fits the setting and mood of the request'),
+});
+export type LooksScores = z.infer<typeof LooksScores>;
+export const LooksReview = z.object({
+  summary: z.string().describe('one or two sentences: how the game looks overall'),
+  scores: LooksScores,
+  problems: z.array(z.object({
+    severity: z.enum(['major', 'minor']),
+    target: z.string().describe('a texture key from the plan, or "background", "ground" or "composition"'),
+    issue: z.string().describe('what is wrong, as seen in the screenshots'),
+    fix: z.string().describe('the concrete change: parts to add, colours, shading, sizes in logical px, positions'),
+  })).max(8).describe('most important first; only what the screenshots show'),
+});
+export type LooksReview = z.infer<typeof LooksReview>;
+
 // ── ⑤ Checks ──────────────────────────────────────────────────────────────────
 export const CheckError = z.object({
   file: z.string(),

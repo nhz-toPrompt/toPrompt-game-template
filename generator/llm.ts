@@ -10,8 +10,8 @@
  *   character in generated code threw inside the SDK and killed the call (twice: an ice run and a BMX run). Without
  *   it the API buffers and validates the JSON; progress arrives in larger chunks.
  */
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import Anthropic from '@anthropic-ai/sdk';
 import type { z } from 'zod/v4';
 import { CancelledError, CostCapError, type RunContext } from './context';
@@ -53,11 +53,16 @@ export interface SystemPart {
   cache?: boolean;
 }
 
+/** A screenshot sent with the user message (PNG or JPEG), shown after its label. */
+export interface ImageInput { path: string; label?: string }
+
 export interface StructuredCall<T> {
   step: string;
   role: ModelRole;
   system: SystemPart[];
   user: string;
+  /** Images placed before the user text (vision: the looks review). Logged as placeholders, never as data. */
+  images?: ImageInput[];
   tool: { name: string; description: string; schema: z.ZodType<T> };
   maxTokens: number;
   /** Extra semantic validation; return an error message to send back to the model once. */
@@ -101,7 +106,7 @@ export async function callStructured<T>(ctx: RunContext, call: StructuredCall<T>
     text: p.text,
     ...(p.cache ? { cache_control: { type: 'ephemeral' as const } } : {}),
   }));
-  const messages: Anthropic.MessageParam[] = [{ role: 'user', content: call.user }];
+  const messages: Anthropic.MessageParam[] = [{ role: 'user', content: userContent(call) }];
 
   let lastError = '';
   const problems: string[] = [];
@@ -233,8 +238,25 @@ export function materializeToolInputs(message: Anthropic.Message): Anthropic.Mes
   return { ...message, content } as Anthropic.Message;
 }
 
-function summarizeRequest(r: Anthropic.MessageCreateParamsNonStreaming) {
-  return { model: r.model, max_tokens: r.max_tokens, tool_choice: r.tool_choice, system: r.system, tools: r.tools, messages: r.messages };
+export function userContent(call: Pick<StructuredCall<unknown>, 'user' | 'images'>): Anthropic.MessageParam['content'] {
+  if (!call.images?.length) return call.user;
+  const blocks: Anthropic.ContentBlockParam[] = [];
+  for (const im of call.images) {
+    const media = /\.jpe?g$/i.test(im.path) ? 'image/jpeg' as const : 'image/png' as const;
+    blocks.push({ type: 'text', text: im.label ?? basename(im.path) });
+    blocks.push({ type: 'image', source: { type: 'base64', media_type: media, data: readFileSync(im.path).toString('base64') } });
+  }
+  blocks.push({ type: 'text', text: call.user });
+  return blocks;
+}
+
+/** Request for the call log: image data replaced by its size (logs stay small; the files are in the run folder). */
+export function summarizeRequest(r: Anthropic.MessageCreateParamsNonStreaming) {
+  const messages = r.messages.map((m) => (typeof m.content === 'string' ? m : {
+    ...m,
+    content: m.content.map((b) => (b.type === 'image' && b.source.type === 'base64' ? { type: 'image', source: `[${b.source.media_type}, ${Math.round((b.source.data.length * 3) / 4 / 1024)} KB, omitted]` } : b)),
+  }));
+  return { model: r.model, max_tokens: r.max_tokens, tool_choice: r.tool_choice, system: r.system, tools: r.tools, messages };
 }
 
 function formatZodIssues(issues: ReadonlyArray<{ path: PropertyKey[]; message: string }>): string {

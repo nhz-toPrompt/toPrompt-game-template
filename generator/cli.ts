@@ -1,7 +1,7 @@
 /**
- * pnpm gen "<prompt>" | --prompt-file <file> [--answers '{"q1":"..."}'] [--no-playtest] [--screens] [--keep] [--force]
+ * pnpm gen "<prompt>" | --prompt-file <file> [--answers '{"q1":"..."}'] [--no-playtest] [--no-looks] [--screens] [--keep] [--force]
  *   --force: build even when triage says unsupported (the closest 2D single-player version)
- * pnpm gen:test [--ids a,b] [--style action] [--concurrency 2] [--budget 60] [--no-playtest] [--label baseline] [--keep] [--keep-going]
+ * pnpm gen:test [--ids a,b] [--style action] [--concurrency 2] [--budget 60] [--no-playtest] [--no-looks] [--label baseline] [--keep] [--keep-going]
  *   Stops on the first failed build by default (no new builds start; running ones finish); --keep-going runs all.
  */
 import { readFileSync } from 'node:fs';
@@ -73,6 +73,10 @@ function printResult(r: RunReport) {
   console.log(`cost         $${r.cost.totalUsd.toFixed(3)}  (${Object.entries(r.cost.byStep).map(([k, v]) => `${k} $${v.usd.toFixed(3)}`).join(', ')})`);
   console.log(`times        start screen ${r.times.t_startScreen ? (r.times.t_startScreen / 1000).toFixed(1) + ' s' : '—'} · playable ${r.times.t_playable ? (r.times.t_playable / 1000).toFixed(1) + ' s' : '—'} · total ${(r.times.total / 1000).toFixed(1)} s`);
   if (r.playtest) console.log(`playtest     smoke ${r.playtest.smoke?.pass ? 'pass' : 'FAIL'} (${r.playtest.smoke?.avgFps ?? '—'} fps)${r.playtest.replay ? ` · replay ${r.playtest.replay.pass ? 'pass' : 'FAIL'} ${r.playtest.replay.levels.map((l) => `L${l.level}:${l.completed ? `✓${l.attempts > 1 ? `(${l.attempts})` : ''}` : '✗'}`).join(' ')}${r.playtest.replay.demo ? ` demo:${r.playtest.replay.demo.completed ? '✓' : '✗'}` : ''}${r.playtest.replay.lose ? ` lose:${r.playtest.replay.lose.completed ? '✓' : '✗'}` : r.playtest.replay.lose === null ? ' lose:n/a' : ''}` : ''}`);
+  if (r.looks) {
+    const t = (s: { readability: number; craft: number; depth: number; cohesion: number }) => `${s.readability + s.craft + s.depth + s.cohesion}/20 (read ${s.readability} · craft ${s.craft} · depth ${s.depth} · cohesion ${s.cohesion})`;
+    console.log(`looks        ${r.looks.outcome === 'no-screenshots' ? 'no screenshots' : `before ${t(r.looks.before)}${r.looks.after ? ` · after ${t(r.looks.after)}` : ''}`} · art fix: ${r.looks.outcome}${r.looks.note ? ` (${r.looks.note})` : ''}`);
+  }
   if (r.lockedRestored.length) console.log(`restored     ${r.lockedRestored.join(', ')}`);
   if (r.choices.length) console.log(`choices      ${r.choices.join(' · ')}`);
   console.log(`folder       runs/${r.id}`);
@@ -86,7 +90,7 @@ async function gen(args: string[]) {
   const answers = flag(args, '--answers') ? JSON.parse(flag(args, '--answers')!) as Record<string, string> : undefined;
   const r = await runOne(
     { prompt, answers, ask: answers ? undefined : askInTerminal, force: args.includes('--force') },
-    { playtest: !args.includes('--no-playtest'), screens: args.includes('--screens'), keep: args.includes('--keep'), interactive: true, costCap: PER_RUN_CAP },
+    { playtest: !args.includes('--no-playtest'), looks: !args.includes('--no-looks'), screens: args.includes('--screens'), keep: args.includes('--keep'), interactive: true, costCap: PER_RUN_CAP },
     liveLogger(),
   );
   printResult(r);
@@ -147,7 +151,7 @@ async function genTest(args: string[]) {
       console.log(`▶ ${tc.id} (${tc.style})`);
       const r = await runOne(
         { prompt: tc.prompt, testId: tc.id, expectedStyle: tc.style, answers: tc.answers, label },
-        { playtest: playtestOn, screens: false, keep: args.includes('--keep'), interactive: false, costCap: PER_RUN_CAP },
+        { playtest: playtestOn, looks: !args.includes('--no-looks'), screens: false, keep: args.includes('--keep'), interactive: false, costCap: PER_RUN_CAP },
       );
       spent += r.cost.totalUsd;
       reports.push(r);

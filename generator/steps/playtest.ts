@@ -24,7 +24,11 @@ export interface ReplaySummary {
   errors: string[];
   debug?: unknown;
 }
-export interface PlaytestOutput { passed: boolean; smoke: SmokeSummary | null; replay: ReplaySummary | null; report: string; ms: number }
+export interface PlaytestOutput {
+  passed: boolean; smoke: SmokeSummary | null; replay: ReplaySummary | null; report: string; ms: number;
+  /** Gameplay screenshots for the looks review (runs/<id>/shots/<round>/look-N.jpg; may be empty). */
+  shots: string[];
+}
 
 /**
  * Playtests of concurrent runs (gen:test --concurrency N) take turns: two smoke tests measuring frame times at
@@ -34,7 +38,7 @@ let queue: Promise<unknown> = Promise.resolve();
 
 let running = 0;
 
-export function step(input: { plan: GamePlan; round: number }, ctx: RunContext): Promise<PlaytestOutput> {
+export function step(input: { plan: GamePlan; round: number | string }, ctx: RunContext): Promise<PlaytestOutput> {
   if (running > 0) ctx.emit('nodeProgress', { step: 'playtest', status: 'queued', round: input.round, waitingFor: running });
   running++;
   const turn = queue.then(() => runPlaytest(input, ctx)).finally(() => { running--; });
@@ -42,7 +46,7 @@ export function step(input: { plan: GamePlan; round: number }, ctx: RunContext):
   return turn;
 }
 
-async function runPlaytest(input: { plan: GamePlan; round: number }, ctx: RunContext): Promise<PlaytestOutput> {
+async function runPlaytest(input: { plan: GamePlan; round: number | string }, ctx: RunContext): Promise<PlaytestOutput> {
   ctx.checkCancelled(); // a stopped run waiting in the playtest queue does not start its playtest
   ctx.emit('nodeProgress', { step: 'playtest', status: 'start', round: input.round });
   const t0 = Date.now();
@@ -55,12 +59,14 @@ async function runPlaytest(input: { plan: GamePlan; round: number }, ctx: RunCon
     ctx.checkCancelled();
     const report = `The dev server did not start:\n${(e as Error).message.slice(-3000)}`;
     ctx.emit('nodeProgress', { step: 'playtest', status: 'done', passed: false });
-    return { passed: false, smoke: null, replay: null, report, ms: Date.now() - t0 };
+    return { passed: false, smoke: null, replay: null, report, ms: Date.now() - t0, shots: [] };
   }
   try {
     ctx.emit('stage', { name: 'smoke' });
     const smokeOut = join(dir, `smoke-${tag}.json`);
-    await exec('pnpm', ['-s', 'smoke', '--url', dev.url, '--profile', 'normal', '--seconds', '6', '--out', smokeOut], ctx.appDir, 5 * 60 * 1000, ctx.options.signal);
+    const shotDir = join(dir, 'shots', tag);
+    await exec('pnpm', ['-s', 'smoke', '--url', dev.url, '--profile', 'normal', '--seconds', '6', '--out', smokeOut, '--shots', shotDir], ctx.appDir, 5 * 60 * 1000, ctx.options.signal);
+    const shots = ['look-1.jpg', 'look-2.jpg'].map((f) => join(shotDir, f)).filter((f) => existsSync(f));
     ctx.checkCancelled();
     const smoke = readSmoke(smokeOut);
 
@@ -85,7 +91,7 @@ async function runPlaytest(input: { plan: GamePlan; round: number }, ctx: RunCon
         lose: replay.lose === null ? null : replay.lose && { completed: replay.lose.completed, attempts: replay.lose.attempts, reasons: replay.lose.reasons },
       },
     });
-    return { passed, smoke, replay, report, ms: Date.now() - t0 };
+    return { passed, smoke, replay, report, ms: Date.now() - t0, shots };
   } finally {
     dev.stop();
   }

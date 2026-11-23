@@ -105,6 +105,7 @@
       <textarea id="prompt" placeholder="Describe the game… (paste long prompts here — no quoting needed)"></textarea>
       <div class="opts">
         <label title="Run the browser playtest (smoke + level replays). Off = status 'compiles'"><input type="checkbox" id="opt-playtest" checked> playtest</label>
+        <label title="After a passing playtest, an AI art director reviews gameplay screenshots and one art-fix round redraws what it flagged (kept only if the game still passes and scores higher). About $0.30."><input type="checkbox" id="opt-looks" checked> looks review</label>
         <label title="Screenshot of the start screen right after the plan"><input type="checkbox" id="opt-screens" checked> start-screen shot</label>
         <label title="Keep node_modules so the game starts instantly with Play"><input type="checkbox" id="opt-keep" checked> keep for Play</label>
       </div>
@@ -117,8 +118,8 @@
 </div>
 
 <script>
-const STEPS = ['triage', 'plan', 'config', 'code', 'checks', 'fixer', 'playtest', 'done'];
-const LABEL = { triage: 'Triage', plan: 'Plan', config: 'Config', code: 'Code', checks: 'Checks', fixer: 'Fixer', playtest: 'Playtest', done: 'Result' };
+const STEPS = ['triage', 'plan', 'config', 'code', 'checks', 'fixer', 'playtest', 'looks', 'done'];
+const LABEL = { triage: 'Triage', plan: 'Plan', config: 'Config', code: 'Code', checks: 'Checks', fixer: 'Fixer', playtest: 'Playtest', looks: 'Looks', done: 'Result' };
 const CHECK_MEANING = {
   startOverlay: 'the start screen did not appear', playingAfterSpace: 'Space on the start screen did not start the game',
   canvasChanges: 'the canvas did not change for 1 s while playing (frozen?)', statEvents: 'no HUD stat was updated',
@@ -141,7 +142,7 @@ let tick = null;
 function newState(id) {
   return {
     id, steps: Object.fromEntries(STEPS.map((s) => [s, { state: 'pending', note: '', t0: null, t1: null }])),
-    log: [], cost: {}, total: 0, files: new Map(), checks: [], fixes: [], playtests: [], triage: null, plan: null,
+    log: [], cost: {}, total: 0, files: new Map(), checks: [], fixes: [], playtests: [], looks: { reviews: [], fix: null, undone: null, skipped: null }, triage: null, plan: null,
     questions: null, ended: null, lastT: 0, firstSeen: Date.now(), report: null, calls: null, preview: null, previewErr: null, previewBusy: false,
     stamp: Date.now(),
   };
@@ -175,6 +176,7 @@ function handle(ev) {
     if (n === 'checks') { step('code', 'done', t, `${[...S.files.values()].length} files written`); step('checks', 'active', t); }
     if (n === 'playtest') { step('checks', 'done', t); step('fixer', S.steps.fixer.state === 'pending' ? 'pending' : 'done', t); step('playtest', 'active', t); }
     if (n === 'smoke' || n === 'replay') S.steps.playtest.note = n;
+    if (n === 'looks') { step('playtest', 'done', t); step('looks', 'active', t, 'reviewing screenshots'); }
   } else if (e === 'costUpdate') {
     S.cost[ev.step] = (S.cost[ev.step] ?? 0) + ev.usd;
     S.total = ev.total;
@@ -194,6 +196,7 @@ function handle(ev) {
       if (ev.step === 'plan') S.plan = ev;
       if (ev.step === 'checks') S.checks.push({ t, ok: ev.ok, errors: ev.errors ?? [], warnings: ev.warnings ?? [], restored: ev.restored ?? [] });
       if (ev.step === 'playtest') S.playtests.push(ev);
+      if (ev.step === 'looks' && ev.phase === 'review') { S.looks.reviews.push(ev); step('looks', 'active', t, `${ev.round ? 'after fix' : 'before'}: ${ev.total}/20`); }
     } else {
       log(t, `  · ${ev.step} ${st}${fmtKV(ev) ? ' ' + fmtKV(ev) : ''}`, ev.ok === false || ev.passed === false ? 'err' : (ev.ok === true || ev.passed === true ? 'okl' : ''));
       if (ev.step === 'triage' && st === 'done') step('triage', ev.supported === false ? 'failed' : 'done', t, `${ev.style} · ${ev.clarity}`);
@@ -210,6 +213,10 @@ function handle(ev) {
       if (ev.step === 'playtest' && st === 'queued') S.steps.playtest.note = 'waiting for another playtest';
       if (ev.step === 'playtest' && st === 'start') step('playtest', 'active', t, `round ${ev.round}`);
       if (ev.step === 'playtest' && st === 'done') step('playtest', ev.passed ? 'done' : 'warn', t, ev.passed ? 'passed' : 'failed');
+      if (ev.step === 'looks' && st === 'start' && ev.phase === 'fix') { S.looks.fix = { files: [], notes: '', t }; step('looks', 'active', t, `redrawing (${ev.problems} problems)`); }
+      if (ev.step === 'looks' && st === 'done' && ev.phase === 'fix') { S.looks.fix = { files: ev.files ?? [], notes: ev.notes ?? '', t }; step('looks', 'active', t, 're-testing the redrawn game'); }
+      if (ev.step === 'looks' && st === 'undone') { S.looks.undone = ev; step('looks', 'warn', t, `art fix undone: ${ev.outcome}`); }
+      if (ev.step === 'looks' && st === 'skipped') { S.looks.skipped = ev; step('looks', 'done', t, 'skipped: no screenshots'); }
     }
   } else if (e === 'questions') {
     S.questions = ev.questions;
@@ -219,6 +226,8 @@ function handle(ev) {
     log(t, `■ finished: ${ev.status}${ev.error ? ' — ' + ev.error : ''}`, ev.status === 'playable' || ev.status === 'compiles' ? 'okl' : 'err');
     for (const n of STEPS) if (S.steps[n].state === 'active') step(n, 'warn', t, 'stopped');
     if (S.steps.fixer.state === 'pending' && S.steps.checks.state === 'done') S.steps.fixer.note = 'not needed';
+    if (S.steps.looks.state === 'pending') S.steps.looks.note = ev.status === 'playable' ? 'off' : 'not reached';
+    else if (S.steps.looks.state === 'active' || (S.steps.looks.state === 'warn' && S.steps.looks.note === 'stopped')) step('looks', S.looks.undone ? 'warn' : 'done', t, S.looks.undone ? `art fix undone: ${S.looks.undone.outcome}` : S.looks.reviews.length > 1 ? `kept: ${S.looks.reviews[0].total} → ${S.looks.reviews[S.looks.reviews.length - 1].total}/20` : S.looks.reviews.length ? `${S.looks.reviews[0].total}/20, no fix needed` : '');
     const good = ev.status === 'playable' || ev.status === 'compiles';
     step('done', good ? 'done' : 'failed', t, ev.status);
     if (es) { es.close(); es = null; }
@@ -276,6 +285,7 @@ function render() {
   renderTriagePlan();
   renderCost();
   renderChecks();
+  renderLooks();
   renderPlaytest();
   renderFiles();
   renderShots();
@@ -283,7 +293,7 @@ function render() {
 }
 
 async function startRun(prompt, force) {
-  const res = await fetch('/api/runs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, force, playtest: $('#opt-playtest').checked, screens: $('#opt-screens').checked, keep: $('#opt-keep').checked }) });
+  const res = await fetch('/api/runs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, force, playtest: $('#opt-playtest').checked, looks: $('#opt-looks').checked, screens: $('#opt-screens').checked, keep: $('#opt-keep').checked }) });
   const j = await res.json();
   if (!res.ok) throw new Error(j.error ?? 'failed');
   await refreshRuns();
@@ -320,6 +330,7 @@ function skeleton() {
       <div class="card hidden" id="c-plan"></div>
       <div class="card hidden" id="c-cost"></div>
       <div class="card hidden" id="c-checks"></div>
+      <div class="card hidden" id="c-looks"></div>
       <div class="card hidden" id="c-playtest"></div>
       <div class="card hidden" id="c-shots"></div>
       <div class="card hidden" id="c-files"></div>
@@ -367,6 +378,7 @@ function renderResult() {
       <div>cost</div><div>${usd(r.cost.totalUsd)}</div>
       <div>times</div><div>start screen ${r.times.t_startScreen ? mmss(r.times.t_startScreen) : '—'} · ${good ? (r.status === 'playable' ? 'playable' : 'compiles') + ' ' + mmss(r.times.t_playable ?? r.times.total) : 'total ' + mmss(r.times.total)}</div>
       <div>playtest</div><div>${ptLine}</div>
+      ${r.looks ? `<div>looks</div><div>${r.looks.outcome === 'no-screenshots' ? 'no screenshots' : `${lt(r.looks.before)}/20${r.looks.after ? ` → ${lt(r.looks.after)}/20` : ''} · art fix: ${esc(r.looks.outcome)}`}${r.looks.note ? ` <span class="small muted">(${esc(r.looks.note)})</span>` : ''}</div>` : ''}
       ${r.lockedRestored?.length ? `<div>restored</div><div class="mono">${esc(r.lockedRestored.join(', '))}</div>` : ''}
       <div>folder</div><div class="mono">runs/${esc(r.id)}</div>
     </div>`);
@@ -473,6 +485,29 @@ function renderPlaytest() {
     html += '</div>';
   }
   show('#c-playtest', html);
+}
+
+const lt = (s) => s.readability + s.craft + s.depth + s.cohesion;
+const LOOKS_OUTCOME = { kept: 'art fix kept: still passes every playtest and scores at least as high', 'not-needed': 'no fix needed', 'undone-worse': 'art fix undone: it did not score higher', 'undone-checks': 'art fix undone: it broke the compile checks', 'undone-playtest': 'art fix undone: it broke the playtest', 'no-screenshots': 'skipped: the playtest took no screenshots', error: 'looks step stopped' };
+function renderLooks() {
+  const L = S.looks;
+  if (!L.reviews.length && !L.skipped && !S.report?.looks) return show('#c-looks', '');
+  const q = `&v=${S.stamp ?? ''}`;
+  const bar = (n) => `<span class="mono">${'●'.repeat(n)}${'○'.repeat(5 - n)}</span>`;
+  let html = '<h3>Looks review <span class="small muted">AI art director on gameplay screenshots</span></h3>';
+  for (const r of L.reviews) {
+    html += `<div class="round"><div><b>${r.round ? 'After the art fix' : 'Before'}</b>: <b>${r.total}/20</b> · readability ${bar(r.scores.readability)} · craft ${bar(r.scores.craft)} · depth ${bar(r.scores.depth)} · cohesion ${bar(r.scores.cohesion)}</div>`;
+    html += `<div class="small" style="margin:4px 0">${esc(r.summary)}</div>`;
+    if (r.shots?.length) html += `<div class="shots">${r.shots.map((p) => `<figure><a href="/api/runs/${esc(S.id)}/file?path=${encodeURIComponent(p)}" target="_blank"><img src="/api/runs/${esc(S.id)}/file?path=${encodeURIComponent(p)}${q}" alt="gameplay" onerror="this.closest('figure').remove()"></a></figure>`).join('')}</div>`;
+    if (r.problems?.length && !r.round) html += `<ul class="tight">${r.problems.map((p) => `<li><span class="${p.severity === 'major' ? 'bad' : 'warnc'}">${esc(p.severity)}</span> <span class="mono">${esc(p.target)}</span>: ${esc(p.issue)} <span class="small muted">→ ${esc(p.fix)}</span></li>`).join('')}</ul>`;
+    html += '</div>';
+  }
+  if (L.fix) html += `<div style="margin-top:6px">↳ <b>Art fix</b> → ${L.fix.files.length ? `<span class="mono">${esc(L.fix.files.join(', '))}</span>` : '<span class="muted">drawing…</span>'}</div>`;
+  if (L.undone) html += `<div class="bad" style="margin-top:4px">${esc(LOOKS_OUTCOME[L.undone.outcome] ?? L.undone.outcome)}${L.undone.note ? `: ${esc(L.undone.note)}` : ''} — the game is the version that passed the playtest.</div>`;
+  const out = S.report?.looks?.outcome;
+  if (out && !L.undone) html += `<div class="${out === 'kept' ? 'ok' : 'muted'}" style="margin-top:4px">${esc(LOOKS_OUTCOME[out] ?? out)}</div>`;
+  if (L.skipped) html += `<div class="muted">${esc(L.skipped.reason)}</div>`;
+  show('#c-looks', html);
 }
 
 function renderFiles() {

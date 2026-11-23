@@ -7,11 +7,12 @@
 import { appendFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { CancelledError, CostCapError, RunContext, type RunOptions } from './context';
-import type { CheckError, GamePlan, TriageResult } from './schemas';
+import type { CheckError, GamePlan, LooksScores, TriageResult } from './schemas';
 import * as checks from './steps/checks';
 import * as code from './steps/code';
 import * as config from './steps/config';
 import * as fixer from './steps/fixer';
+import * as looks from './steps/looks';
 import * as plan from './steps/plan';
 import * as playtest from './steps/playtest';
 import * as triage from './steps/triage';
@@ -58,6 +59,12 @@ export interface RunReport {
   plan: { title: string; style: string; levels: number; files: number; solutionsRequired: boolean } | null;
   choices: string[];
   playtest: { passed: boolean; smoke: playtest.SmokeSummary | null; replay: playtest.ReplaySummary | null; rounds: number } | null;
+  /** ⑦b: art review scores (out of 5 each) before and after the art-fix round, and what happened to the fix. */
+  looks: {
+    before: LooksScores; after: LooksScores | null; majorProblems: number; problems: number;
+    outcome: 'not-needed' | 'kept' | 'undone-worse' | 'undone-checks' | 'undone-playtest' | 'no-screenshots' | 'error';
+    note?: string;
+  } | null;
   startedAt: string;
 }
 
@@ -84,7 +91,7 @@ export async function runOne(req: RunRequest, options: RunOptions, onEvent?: (e:
     id, testId: req.testId, label: req.label, prompt: req.prompt, status: 'error', failedStep: null, failure: null, firstTry: false,
     fixerRounds: { static: 0, runtime: 0 }, undoneRounds: [], errorRulesSeen: {}, lastErrors: [], lockedRestored: [],
     cost: { totalUsd: 0, byStep: {} }, times: { t_startScreen: null, t_playable: null, total: 0 },
-    triage: null, plan: null, choices: [], playtest: null, startedAt: new Date().toISOString(),
+    triage: null, plan: null, choices: [], playtest: null, looks: null, startedAt: new Date().toISOString(),
   };
   const seen = (errs: CheckError[]) => { for (const e of errs) report.errorRulesSeen[e.rule] = (report.errorRulesSeen[e.rule] ?? 0) + 1; };
   let current = 'triage';
@@ -207,6 +214,15 @@ export async function runOne(req: RunRequest, options: RunOptions, onEvent?: (e:
     report.status = 'playable';
     report.times.t_playable = Date.now() - t0;
     report.firstTry = report.fixerRounds.static === 0 && report.fixerRounds.runtime === 0;
+
+    // ⑦b Looks: review the screenshots; one art-fix round, kept only if the game still passes every playtest and
+    // the second review scores at least as high. The playable verdict above always stands: an undone fix puts back
+    // exactly the files that passed.
+    if (options.looks !== false) {
+      current = 'looks';
+      ctx.emit('stage', { name: 'looks' });
+      await runLooks(gp, pt);
+    }
     return finish();
   } catch (e) {
     if (e instanceof CancelledError || options.signal?.aborted) {
@@ -223,6 +239,53 @@ export async function runOne(req: RunRequest, options: RunOptions, onEvent?: (e:
       report.failure = (e as Error).message?.slice(0, 2000) ?? String(e);
     }
     return finish();
+  }
+
+  /** Never turns a playable run into a failure: on any error or Stop the verified files are put back. */
+  async function runLooks(gp: GamePlan, passed: playtest.PlaytestOutput): Promise<void> {
+    const empty: LooksScores = { readability: 0, craft: 0, depth: 0, cohesion: 0 };
+    if (!passed.shots.length) {
+      report.looks = { before: empty, after: null, majorProblems: 0, problems: 0, outcome: 'no-screenshots' };
+      ctx.emit('nodeProgress', { step: 'looks', status: 'skipped', reason: 'the playtest took no gameplay screenshots' });
+      return;
+    }
+    let snap: Record<string, string> | null = null;
+    const undo = (outcome: NonNullable<RunReport['looks']>['outcome'], note: string) => {
+      const files = snap ? ws.restore(snap, 'undo-looks-fix') : [];
+      if (snap) ws.flush(ctx.appDir);
+      report.lastErrors = [];
+      report.looks ??= { before: empty, after: null, majorProblems: 0, problems: 0, outcome };
+      report.looks.outcome = outcome;
+      report.looks.note = note;
+      ctx.emit('nodeProgress', { step: 'looks', status: 'undone', outcome, note, files });
+    };
+    try {
+      const before = await looks.review({ plan: gp, prompt: req.prompt, shots: passed.shots, round: 0 }, ctx);
+      report.looks = { before: before.scores, after: null, majorProblems: before.problems.filter((p) => p.severity === 'major').length, problems: before.problems.length, outcome: 'not-needed' };
+      if (!looks.needsFix(before)) return;
+      ctx.checkCancelled();
+      snap = ws.snapshot();
+      await looks.fix({ plan: gp, review: before, shots: passed.shots }, ctx);
+      current = 'checks';
+      let c = await runChecks();
+      if (!c.ok) c = await fixStatic(gp, c);
+      if (!c.ok) return undo('undone-checks', `${c.errors.length} check error(s) after the art fix`);
+      current = 'playtest';
+      const pt = await playtest.step({ plan: gp, round: 'looks' }, ctx);
+      if (!pt.passed) return undo('undone-playtest', pt.report.split('\n').slice(0, 3).join(' | ') || 'playtest failed after the art fix');
+      current = 'looks';
+      if (!pt.shots.length) return undo('undone-worse', 'no screenshots after the art fix, so it could not be compared');
+      const after = await looks.review({ plan: gp, prompt: req.prompt, shots: pt.shots, round: 1 }, ctx);
+      report.looks.after = after.scores;
+      if (looks.total(after.scores) < looks.total(before.scores)) return undo('undone-worse', `scored ${looks.total(after.scores)}/20 after the fix vs ${looks.total(before.scores)}/20 before`);
+      report.looks.outcome = 'kept';
+      report.playtest = { passed: pt.passed, smoke: pt.smoke, replay: pt.replay, rounds: (report.playtest?.rounds ?? 1) + 1 };
+    } catch (e) {
+      const why = e instanceof CancelledError || options.signal?.aborted ? 'stopped on request' : e instanceof CostCapError ? e.message : ((e as Error).message ?? String(e)).slice(0, 500);
+      undo('error', `looks step: ${why} (the game is the version that passed the playtest)`);
+    } finally {
+      current = 'looks';
+    }
   }
 
   function fail(stepName: string, why: string): RunReport {

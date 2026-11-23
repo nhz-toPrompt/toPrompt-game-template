@@ -28,6 +28,8 @@ export interface RunOptions {
   keep: boolean;
   interactive: boolean;
   costCap: number;
+  /** ⑦b looks review + one art-fix round after a passing playtest (default on; needs playtest). */
+  looks?: boolean;
   /** Aborting it stops the run: the AI call in flight is cancelled and running subprocesses are killed. */
   signal?: AbortSignal;
 }

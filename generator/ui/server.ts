@@ -120,7 +120,7 @@ function startRun(body: Record<string, unknown>): Promise<string> {
           push(r, { t: Date.now() - r.t0, e: 'questions', questions: t.questions });
         }),
       },
-      { playtest: body.playtest !== false, screens: body.screens !== false, keep: body.keep !== false, interactive: true, costCap: PER_RUN_CAP, signal: stop.signal },
+      { playtest: body.playtest !== false, looks: body.looks !== false, screens: body.screens !== false, keep: body.keep !== false, interactive: true, costCap: PER_RUN_CAP, signal: stop.signal },
       (e, p) => {
         const ev = { t: run ? Date.now() - run.t0 : 0, e, ...p };
         if (run) push(run, ev); else pending.push(ev);
@@ -160,7 +160,7 @@ function streamEvents(id: string, req: IncomingMessage, res: ServerResponse) {
   res.end();
 }
 
-const TYPES: Record<string, string> = { '.png': 'image/png', '.json': 'application/json', '.md': 'text/plain; charset=utf-8', '.ts': 'text/plain; charset=utf-8', '.jsonl': 'text/plain; charset=utf-8', '.txt': 'text/plain; charset=utf-8' };
+const TYPES: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.json': 'application/json', '.md': 'text/plain; charset=utf-8', '.ts': 'text/plain; charset=utf-8', '.jsonl': 'text/plain; charset=utf-8', '.txt': 'text/plain; charset=utf-8' };
 
 function serveRunFile(id: string, rel: string, res: ServerResponse) {
   const dir = runDir(id);

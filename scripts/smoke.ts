@@ -11,6 +11,8 @@
  *   cpu6x   normal + CPU ×6 on /dev-harness/stress (3000 particles, 400 sprites; dev server only)
  *           pass: quality auto-downgrades to 'low' and avg ≥ 30 fps from 1 s after the switch
  * `all` = normal, cpu4x, nogpu (the game). Run cpu6x on its own: it tests the foundation, not the game.
+ * --shots <dir>  also save gameplay screenshots look-1.jpg / look-2.jpg (CSS size, JPEG) for the looks review;
+ *                taken outside the measured frame window so they never cost a frame-time check.
  */
 import type { ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -23,7 +25,7 @@ type ProfileName = 'normal' | 'cpu4x' | 'nogpu' | 'cpu6x';
 const ROOT = resolve(__dirname, '..');
 const WARMUP_MS = 2000;
 
-interface Args { url?: string; profiles: ProfileName[]; seconds: number; out: string; baseline: boolean; seed: number }
+interface Args { url?: string; profiles: ProfileName[]; seconds: number; out: string; baseline: boolean; seed: number; shots?: string }
 
 function parseArgs(): Args {
   const a = process.argv.slice(2);
@@ -39,6 +41,7 @@ function parseArgs(): Args {
     out: get('--out') ?? (baseline ? 'baseline-orbital-eat.json' : 'smoke-report.json'),
     baseline,
     seed: Number(get('--seed') ?? 1234),
+    shots: get('--shots'),
   };
 }
 
@@ -270,7 +273,7 @@ async function runStressOnce(url: string, seconds: number, particles: number): P
   return { profile: 'cpu6x', ...after, renderer, quality, errors, checks, pass, warnings: [], stress };
 }
 
-async function runProfile(url: string, profile: ProfileName, seconds: number, seed: number, baseline: boolean, artifacts: string): Promise<ProfileResult> {
+async function runProfile(url: string, profile: ProfileName, seconds: number, seed: number, baseline: boolean, artifacts: string, shots?: string): Promise<ProfileResult> {
   const { browser, ctx } = await launch(profile);
   const page = await ctx.newPage();
   const errors: string[] = [];
@@ -333,11 +336,18 @@ async function runProfile(url: string, profile: ProfileName, seconds: number, se
       }
       writeFileSync(join(artifacts, `${profile}-a.png`), shotA);
       writeFileSync(join(artifacts, `${profile}-b.png`), shotB);
+      const look = async (name: string) => {
+        if (!shots || profile !== 'normal' || (await status()) !== 'playing') return;
+        mkdirSync(shots, { recursive: true });
+        await page.locator('canvas').screenshot({ path: join(shots, name), type: 'jpeg', quality: 85, scale: 'css' }).catch(() => {});
+      };
+      await look('look-1.jpg');
       await stopSampler(page, 0);
       // Measured window.
       await startSampler(page);
       await sleep(seconds * 1000);
       deltas = await stopSampler(page, 0);
+      await look('look-2.jpg');
       await input.stop();
       for (const k of ['ArrowLeft', 'ArrowRight', 'Space']) await page.keyboard.up(k).catch(() => {});
       await sleep(300);
@@ -437,7 +447,7 @@ async function main() {
     }
     for (const p of args.profiles) {
       console.log(`▶ ${p}${args.baseline ? ' (baseline)' : ''} — ${url}`);
-      results.push(p === 'cpu6x' ? await runStress(url, args.seconds) : await runProfile(url, p, args.seconds, args.seed, args.baseline, artifacts));
+      results.push(p === 'cpu6x' ? await runStress(url, args.seconds) : await runProfile(url, p, args.seconds, args.seed, args.baseline, artifacts, args.shots));
     }
   } finally {
     if (dev) stopDev(dev.proc);

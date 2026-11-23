@@ -22,6 +22,13 @@ const pct = (n: number, d: number) => (d ? `${Math.round((100 * n) / d)}%` : '�
 const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : NaN);
 const sec = (ms: number) => (Number.isFinite(ms) ? `${(ms / 1000).toFixed(0)} s` : '—');
 const usd = (x: number) => (Number.isFinite(x) ? `$${x.toFixed(2)}` : '—');
+const looksCell = (r: RunReport) => {
+  const l = r.looks;
+  if (!l) return '—';
+  if (l.outcome === 'no-screenshots') return 'no shots';
+  const t = (x: { readability: number; craft: number; depth: number; cohesion: number }) => x.readability + x.craft + x.depth + x.cohesion;
+  return `${t(l.before)}${l.after ? `→${t(l.after)}` : ''}/20 ${l.outcome}`;
+};
 
 function stats(rs: RunReport[], playtest: boolean) {
   const ok = (r: RunReport) => r.status === (playtest ? 'playable' : 'compiles');
@@ -73,10 +80,10 @@ export function writeSummary(s: SummaryInput): { md: string; json: string } {
     const gate = name === 'overall' ? '' : x.n ? (x.ok / x.n >= GATE ? 'PASS' : 'FAIL') : '—';
     md.push(`| ${name} | ${x.n} | ${pct(x.firstTry, x.n)} | ${pct(x.ok, x.n)} | ${gate} | ${usd(x.avgCost)} | ${usd(x.maxCost)} | ${sec(x.avgStart)} | ${sec(x.avgPlayable)} | ${Number.isFinite(x.avgRounds) ? x.avgRounds.toFixed(1) : '—'} | ${pct(x.styleMatch, x.n)} |`);
   }
-  md.push('', '## Runs', '', '| id | style | status | step | first try | fixer s/r | cost | time | folder |', '|---|---|---|---|---|---|---|---|---|');
+  md.push('', '## Runs', '', '| id | style | status | step | first try | fixer s/r | looks | cost | time | folder |', '|---|---|---|---|---|---|---|---|---|---|');
   for (const r of s.reports) {
     const st = s.cases.find((c) => c.id === r.testId)?.style ?? '';
-    md.push(`| ${r.testId} | ${st} | ${r.status} | ${r.failedStep ?? ''} | ${r.firstTry ? 'yes' : 'no'} | ${r.fixerRounds.static}/${r.fixerRounds.runtime} | ${usd(r.cost.totalUsd)} | ${sec(r.times.total)} | runs/${r.id} |`);
+    md.push(`| ${r.testId} | ${st} | ${r.status} | ${r.failedStep ?? ''} | ${r.firstTry ? 'yes' : 'no'} | ${r.fixerRounds.static}/${r.fixerRounds.runtime} | ${looksCell(r)} | ${usd(r.cost.totalUsd)} | ${sec(r.times.total)} | runs/${r.id} |`);
   }
   md.push('', '## Top failure causes', '');
   const top = causes(s.reports);
