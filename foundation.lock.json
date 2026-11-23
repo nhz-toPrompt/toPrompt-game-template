@@ -37,6 +37,7 @@
     "src/game/core/replay.ts": "2b01749928fad87bb11786d6db6b63e1e0ad3105d2c37477dd58c3e5a21b20de",
     "src/game/core/rng.ts": "424b99c65bfe44ac658c787687d3a3d98dad7091d43ca7e1101bc51784d88585",
     "src/game/core/settings.ts": "f17c38dfa6a9bdb1a7a34394dd2de6908bf786cbbb913dd7a6f89546ec01e0ab",
+    "src/game/core/solver.ts": "40ebacc73f59c1f59b50182d5a9e14132b2fde7b0c97e43508bfbc31310185fc",
     "src/game/core/soundSynth.ts": "ba5e25a16aa48c2423e9ba158b74cb3eb084c96f3034371197a3afb616576d2a",
     "src/game/core/storage.ts": "63a77832ed032b9046c25c5a996f0946a4e450797b2a2570066a74929766431f",
     "src/game/core/types.ts": "caec51ddca2c879236005b08196ad356c502524eadcdf08c91c6885e2ed31df9"

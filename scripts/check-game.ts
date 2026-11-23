@@ -18,6 +18,7 @@
  *      numeric literals for speed/gravity/spawn/timing/score values in scenes and entities
  *  R12 pointers are read with worldX/worldY, not x/y (canvas is rendered at renderScale)
  *  R14 multi-level games (levels > 1) have data/solutions.ts with a replayable solution for every level
+ *      (imported in Node.js: every level present, non-empty, valid steps, presses released, no phaser)
  *  R13 no size/position APIs that return canvas px at renderScale 2 (measured with /dev-harness/camera):
  *      camera x/y/width/height/centerX/centerY, scale.width/height/gameSize/baseSize/displayScale,
  *      game.config.width/height, game.canvas.width/height, sys.canvas.*, renderer.width/height
@@ -312,27 +313,26 @@ async function checkRoot(root: string) {
     if (!sceneText.some(({ t }) => re.test(t))) err('R8', cfgFile, 1, `hud key "${h.key}" is never updated — call this.stat('${h.key}', value)`);
   }
 
-  // R14: level solutions (replayed by the playtest) for every level of a multi-level game
+  // R14: level solutions (replayed by the playtest) for every level of a multi-level game. The file is really
+  // imported in Node.js (child process, 60 s limit), so computed solutions (core/solver) are checked too:
+  // a solver that finds no solution, a wrong shape or a missing level fails here instead of in the playtest.
   if (cfg && cfg.levels > 1) {
     const solFile = join(root, 'data', 'solutions.ts');
     if (!existsSync(solFile)) {
       err('R14', solFile, 1, `levels is ${cfg.levels}: data/solutions.ts must export \`solutions\` with an entry for every level (1..${cfg.levels})`);
     } else {
-      const sf = parse(solFile);
-      let keys: number[] | null = null;
-      visit(sf, (n) => {
-        if (!ts.isVariableDeclaration(n) || n.name.getText(sf) !== 'solutions' || !n.initializer) return;
-        let init: ts.Expression = n.initializer;
-        while (ts.isAsExpression(init) || ts.isSatisfiesExpression(init) || ts.isParenthesizedExpression(init)) init = init.expression;
-        if (ts.isObjectLiteralExpression(init)) {
-          keys = init.properties.map((p) => (p.name ? Number(p.name.getText(sf).replace(/['"]/g, '')) : NaN)).filter((k) => Number.isInteger(k));
-        }
-      });
-      const found = keys as number[] | null;
-      if (!found) err('R14', solFile, 1, 'data/solutions.ts must `export const solutions: Record<number, SolutionStep[]> = { 1: [...], 2: [...] }` (an object literal)');
+      const chain = reachesPhaser(solFile);
+      if (chain) err('R14', solFile, 1, `data/solutions.ts is imported in Node.js and must not import phaser (via ${chain.join(' → ')}); keep the rules it uses in plain TypeScript`);
       else {
-        const missing = Array.from({ length: cfg.levels }, (_, i) => i + 1).filter((l) => !found.includes(l));
-        if (missing.length) err('R14', solFile, 1, `no solution for level(s) ${missing.join(', ')} — every level 1..${cfg.levels} needs one`);
+        const r = spawnSync(join(ROOT, 'node_modules', '.bin', 'tsx'), [join(ROOT, 'scripts', 'load-solutions.ts'), solFile, String(cfg.levels)], { cwd: ROOT, encoding: 'utf8', timeout: 60_000 });
+        const line = (r.stdout ?? '').trim().split('\n').filter((l) => l.startsWith('{')).pop();
+        if (r.error || r.signal) err('R14', solFile, 1, `importing data/solutions.ts did not finish within 60 s (a search that never ends? use solveBfs from core/solver, which has a state limit)`);
+        else if (!line) err('R14', solFile, 1, `importing data/solutions.ts failed: ${(r.stderr || r.stdout || '').trim().split('\n').slice(-3).join(' ').slice(0, 400)}`);
+        else {
+          const res = JSON.parse(line) as { ok: boolean; error?: string; problems: string[] };
+          if (res.error) err('R14', solFile, 1, res.error);
+          for (const pr of res.problems) err('R14', solFile, 1, pr);
+        }
       }
     }
   }

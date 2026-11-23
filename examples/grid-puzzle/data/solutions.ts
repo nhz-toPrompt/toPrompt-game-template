@@ -1,23 +1,31 @@
 /**
  * Level solutions, replayed by __GAME_DEBUG__.replay (pnpm replay / the generator playtest).
- * Optimal move sequences from a BFS solver: one key press per move, 170 ms of game time apart
- * (a move tweens for TUNING.moveMs = 90 ms).
+ * Computed, never hand-worked: a breadth-first search over the game's own rules (entities/Board.ts) finds the
+ * shortest move list for every level; keySteps turns it into one key press per move. If a level change makes
+ * it unsolvable, importing this file throws and check:game (R14) reports which level.
  */
+import { keySteps, solveBfs } from '@/game/core/solver';
 import type { SolutionStep } from '@/game/core/types';
+import { Board, type Dir } from '../entities/Board';
+import { LEVELS } from './levels';
+import { TUNING } from './tuning';
 
-const START_MS = 600;
-const STEP_MS = 170;
+const DIRS: readonly Dir[] = ['left', 'right', 'up', 'down'];
 
-function moves(dirs: string): SolutionStep[] {
-  return dirs.split(' ').flatMap((d, i) => {
-    const action = d as 'left' | 'right' | 'up' | 'down';
-    const at = START_MS + i * STEP_MS;
-    return [{ at, action, down: true }, { at: at + 50, action, down: false }];
+function solve(level: number): SolutionStep[] {
+  const moves = solveBfs({
+    label: `level ${level}`,
+    start: new Board(LEVELS[level - 1].rows),
+    moves: DIRS,
+    next: (b, dir) => {
+      const c = b.clone();
+      return c.move(dir).moved ? c : null;
+    },
+    isGoal: (b) => b.solved,
+    key: (b) => b.key(),
   });
+  // A move tweens for TUNING.moveMs; press every moveMs + 80 ms so each one finishes first.
+  return keySteps(moves, { startMs: 600, gapMs: TUNING.moveMs + 80 });
 }
 
-export const solutions: Record<number, SolutionStep[]> = {
-  1: moves('right right'),
-  2: moves('right up down right right'),
-  3: moves('up right right down down right down left up up up up right down down down left up up left left up left left down right right'),
-};
+export const solutions: Record<number, SolutionStep[]> = Object.fromEntries(LEVELS.map((_, i) => [i + 1, solve(i + 1)]));

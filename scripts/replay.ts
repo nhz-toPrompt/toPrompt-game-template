@@ -28,7 +28,14 @@ async function main() {
     report.note = 'no src/game/data/solutions.ts';
     return finish(report, get('--json'));
   }
-  const mod = await import(pathToFileURL(solPath).href);
+  let mod: { solutions?: unknown; replaySeed?: unknown };
+  try {
+    mod = await import(pathToFileURL(solPath).href);
+  } catch (e) {
+    report.passed = false;
+    report.errors.push(`importing data/solutions.ts threw: ${(e as Error).message.split('\n')[0]}`);
+    return finish(report, get('--json'));
+  }
   const solutions = mod.solutions as Record<number, SolutionStep[]>;
   const seed = typeof mod.replaySeed === 'string' ? mod.replaySeed : undefined;
   const levels = get('--levels')?.split(',').map(Number) ?? Object.keys(solutions).map(Number).sort((x, y) => x - y);

@@ -143,7 +143,7 @@ export const TUNING = { gravity: 1300, player: { speed: 300, jumpVelocity: 640 }
 Speeds, gravity, spawn rates, timings (cooldowns, tween/effect durations), scoring, lives → TUNING. `check:game` errors if the file is missing or not a single exported object, or if no scene/entity imports it, and **warns** on numeric literals assigned to speed/gravity/spawn/delay/duration/score-like names or passed to `setVelocity*`, `setGravity*`, `setAcceleration*`, `setDrag*`, `setBounce*`, `delayedCall`. Layout pixels and colours may stay inline.
 
 ## 9b. Level solutions — `data/solutions.ts` (required when `levels > 1`, R14)
-A playtest robot replays a scripted solution for every level; a level that can't be replayed to its end fails the build.
+A playtest robot replays a scripted solution for every level through the real input path; a level that can't be replayed to its end fails the build. check:game (R14) imports the file first and rejects missing, empty or malformed solutions.
 ```ts
 import type { SolutionStep } from '@/game/core/types';
 export const solutions: Record<number, SolutionStep[]> = { 1: [/* steps */], 2: [/* … */] };
@@ -155,7 +155,16 @@ export const replaySeed = 'replay'; // optional: the seed this.rng uses during r
 - `{ at, choice }` answers the next open dialog (`''` continues a dialog without choices); it waits until a dialog is open.
 - A level passes on its `levelComplete` (or the winning `gameOver` on the last level) within the last step + 15 s. Physics-style games get 3 attempts, others 1.
 - Level content must be deterministic (hand-made data); replays seed `this.rng` with `replaySeed` (default `'replay'`).
-- The file is imported in Node.js: plain TypeScript only (it may compute steps, e.g. a BFS over your level data), no Phaser imports.
+- The file is imported in Node.js (by check:game R14 and the replay): plain TypeScript only, no Phaser imports (directly or through the files it imports).
+- **Turn-based puzzles with deterministic rules (push, slide, swap, toggle, rotate…): never work moves out by hand.** Keep the rules in a pure class in `entities/` (no Phaser) with `clone()` and `key()`, use that same class in the scene, and compute every level's moves in solutions.ts:
+  ```ts
+  import { keySteps, solveBfs } from '@/game/core/solver';
+  const moves = solveBfs({ label: 'level 1', start: new Board(LEVELS[0]), moves: ['left', 'right', 'up', 'down'] as const,
+    next: (b, d) => { const c = b.clone(); return c.move(d).moved ? c : null; }, isGoal: (b) => b.solved, key: (b) => b.key() });
+  export const solutions = { 1: keySteps(moves, { startMs: 800, gapMs: 400 }) }; // gapMs ≥ the longest move animation + input cooldown
+  ```
+  `solveBfs` returns the shortest move list or throws ("level 3: unsolvable with the game's own rules") — check:game reports that before any playtest. `examples/grid-puzzle` does exactly this.
+- Real-time games (action, physics, pointer, story) write timed steps by hand from their level data, tuning and scene timings.
 - Check it yourself: `pnpm replay` (dev server; `__GAME_DEBUG__.replay(n, steps)` / `startLevel(n)` / `inspect()` exist in dev builds only).
 
 ## 10. EventBus (`@/game/core/EventBus`) — you rarely need it directly
@@ -218,6 +227,6 @@ intended foundation edits) · `pnpm dev:resilient` · `pnpm typecheck` · `pnpm 
 - `startGame` refuses to run on any Phaser other than 3.90.0: `core/camera.ts` (camera/CameraManager/Tileset patches)
   ports 3.90 internals. After an upgrade: update the patches, run `pnpm test:camera`, then bump the pinned version.
 - Turbopack's persistent dev cache is opt-in (`TP_TURBO_DEV_CACHE=1`); `pnpm dev:resilient` restarts after its panic.
-- Replay/solutions (dev and test builds only, `process.env.NODE_ENV !== 'production'`): `core/replay.ts` adds `__GAME_DEBUG__.startLevel(n)`, `replay(n, steps)`, `inspect()` (scene status/flags for failure reports), and the bot helpers `input(action, down)`, `pointer(kind, x, y)`, `scene()`. `start-level` is a new shell→game event; the shell closes a dialog answered outside its overlay. `SolutionStep` lives in `core/types.ts` (not in the editable `solutions.ts`) so there is one definition. Example solutions: BFS (grid-puzzle), a seeded deal solved by DFS (card-golf), story choices, and bot recordings verified by open-loop replays (platformer, physics-stack).
+- Replay/solutions (dev and test builds only, `process.env.NODE_ENV !== 'production'`): `core/replay.ts` adds `__GAME_DEBUG__.startLevel(n)`, `replay(n, steps)`, `inspect()` (scene status/flags for failure reports), and the bot helpers `input(action, down)`, `pointer(kind, x, y)`, `scene()`. `start-level` is a new shell→game event; the shell closes a dialog answered outside its overlay. `SolutionStep` lives in `core/types.ts` (not in the editable `solutions.ts`) so there is one definition. Example solutions: computed at import by `core/solver.ts` `solveBfs` over the game's own Board rules (grid-puzzle), a seeded deal solved by DFS (card-golf), story choices, and bot recordings verified by open-loop replays (platformer, physics-stack). Failed replays return a per-input state trace (HUD stats + sprites by texture, or a scene's own `debugState()`) for fix reports. check:game R14 imports solutions.ts in a child process (`scripts/load-solutions.ts`, 60 s limit) — added after generated ice-puzzle solutions worked out by hand failed every replay.
 - **Bug found by the replay work:** `startFresh` stopped running scenes via each scene's `ScenePlugin.stop()`, which Phaser queues until the next step — it then shut down the scene just started, so **Pause → Restart and Play again left a dead, empty scene** while the shell said "playing". Now stops through the SceneManager. The smoke "restart works" check now also requires a running scene (`inspect()`).
 - Platformer: stacked tile rows are merged into one collider (a wall-hugging player snagged on the seam between rows), and level 2 lost three floating platforms that sat directly over pit take-offs (jumping the pit from the ground hit their underside); their coins became arcs over the pits.

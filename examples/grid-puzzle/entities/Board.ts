@@ -43,6 +43,20 @@ export class Board {
   get solved(): boolean { return this.boxes.every((b) => this.isGoal(b.x, b.y)); }
   get canUndo(): boolean { return this.history.length > 0; }
 
+  /** Copy of the current position (no undo history) — the solver in data/solutions.ts explores copies. */
+  clone(): Board {
+    const b = Object.create(Board.prototype) as Board;
+    Object.assign(b, { width: this.width, height: this.height, walls: this.walls, goals: this.goals, moves: this.moves, history: [] });
+    b.player = { ...this.player };
+    b.boxes = this.boxes.map((x) => ({ ...x }));
+    return b;
+  }
+
+  /** Equal for equal positions (player + boxes; box order does not matter). */
+  key(): string {
+    return `${this.player.x},${this.player.y}|${this.boxes.map((x) => `${x.x},${x.y}`).sort().join(';')}`;
+  }
+
   move(dir: Dir): MoveResult {
     const d = DELTA[dir];
     const nx = this.player.x + d.x;
