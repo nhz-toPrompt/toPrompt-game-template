@@ -1,0 +1,185 @@
+[
+  {
+    "id": "rooftop-cat",
+    "style": "action",
+    "prompt": "A cat jumps across night-city rooftops collecting fish. Falling off ends the run. 3 levels that get harder, with gaps and chimney obstacles."
+  },
+  {
+    "id": "space-waves",
+    "style": "action",
+    "prompt": "Top-down space shooter. Waves of enemies, power-ups (spread shot, shield), a boss on wave 5."
+  },
+  {
+    "id": "neon-runner",
+    "style": "action",
+    "prompt": "Endless runner. A skateboarder in a neon city jumps and slides under obstacles, collects coins, and the speed keeps increasing. Show the best distance."
+  },
+  {
+    "id": "loop-heist",
+    "style": "action",
+    "prompt": "Top-down time-loop puzzle. Each attempt lasts 10 seconds, and earlier attempts replay as ghosts that can hold pressure plates, block lasers and distract guards. 5 rooms, stars for using fewer loops."
+  },
+  {
+    "id": "orbital-eat",
+    "style": "action",
+    "prompt": "A black hole in the centre. Hold to orbit, release to launch planets. Matching planets merge into bigger ones. Neon style. Global leaderboard."
+  },
+  {
+    "id": "dungeon-slice",
+    "style": "action",
+    "prompt": "Top-down dungeon. 3 rooms, a sword, slimes and bats, a key that opens the boss door, a small boss, and 3 hearts."
+  },
+  {
+    "id": "sling-castle",
+    "style": "physics",
+    "prompt": "Slingshot stones at castles made of blocks to knock down the kings. 3 levels, limited shots."
+  },
+  {
+    "id": "tower-drop",
+    "style": "physics",
+    "prompt": "A block swings on a crane. Tap to drop it and build the tallest tower without it falling. Endless, best height saved."
+  },
+  {
+    "id": "marble-tilt",
+    "style": "physics",
+    "prompt": "Tilt the maze board with the arrow keys or swipe to roll a marble into the goal hole while avoiding pits. 3 levels."
+  },
+  {
+    "id": "candy-rope",
+    "style": "physics",
+    "prompt": "Cut ropes to swing and drop a candy into a hungry monster's mouth. Collect stars on the way. 4 levels."
+  },
+  {
+    "id": "pin-bowling",
+    "style": "physics",
+    "prompt": "2D side-view bowling with physics pins. Aim and power, 10 frames, real bowling scoring."
+  },
+  {
+    "id": "draw-path",
+    "style": "physics",
+    "prompt": "Draw lines with the finger or mouse to guide a falling ball into a basket. Lines become solid. 3 levels, with limited ink."
+  },
+  {
+    "id": "ice-sokoban",
+    "style": "grid",
+    "prompt": "Push crates onto targets. Ice tiles make you slide until you hit something. 5 levels, undo and restart."
+  },
+  {
+    "id": "gem-match",
+    "style": "grid",
+    "prompt": "Match-3 with gems. Matching 4 makes a line-clear gem, matching 5 a colour bomb. 3 levels with move limits and score targets."
+  },
+  {
+    "id": "space-2048",
+    "style": "grid",
+    "prompt": "2048 with planets instead of numbers, swipe or arrow keys, best score saved."
+  },
+  {
+    "id": "portal-snake",
+    "style": "grid",
+    "prompt": "Snake with portals on the edges and moving walls. It speeds up as it grows. Daily challenge seed."
+  },
+  {
+    "id": "goblin-tactics",
+    "style": "grid",
+    "prompt": "Turn-based tactics on an 8x8 grid. 3 heroes (knight, archer, healer) against 4 goblins. One battle."
+  },
+  {
+    "id": "treasure-sweeper",
+    "style": "grid",
+    "prompt": "Minesweeper turned treasure hunt. Number hints show nearby traps, and you find the 5 treasures. Small, medium and large boards."
+  },
+  {
+    "id": "card-duel",
+    "style": "pointer",
+    "prompt": "Card battler. A deck of 20 cards (attack, block, heal), 3 energy per turn, 3 enemies in a row."
+  },
+  {
+    "id": "garden-defense",
+    "style": "pointer",
+    "prompt": "Tower defense. Bugs march along a path through a garden. 3 plant towers with upgrades, 10 waves."
+  },
+  {
+    "id": "idle-bakery",
+    "style": "pointer",
+    "prompt": "Idle clicker. Bake bread, buy ovens and bakers, and progress continues while offline (saved locally)."
+  },
+  {
+    "id": "mole-mayhem",
+    "style": "pointer",
+    "prompt": "Whack-a-mole with combos, golden moles and bombs to avoid. 60-second rounds. Global leaderboard."
+  },
+  {
+    "id": "memory-shapes",
+    "style": "pointer",
+    "prompt": "Memory match with colourful shapes, a timer and 3 board sizes."
+  },
+  {
+    "id": "beat-lanes",
+    "style": "pointer",
+    "prompt": "Rhythm game. Notes fall in 4 lanes to a synthesized beat. One 90-second song, accuracy rating at the end."
+  },
+  {
+    "id": "noir-theft",
+    "style": "story",
+    "prompt": "Detective story. A painting was stolen. Interview 3 suspects, collect clues, accuse someone. 3 endings."
+  },
+  {
+    "id": "station-wake",
+    "style": "story",
+    "prompt": "You wake on an empty space station, and the ship AI may be lying. Inventory of 3 items, 4 locations, 2 endings."
+  },
+  {
+    "id": "dice-quest",
+    "style": "story",
+    "prompt": "A fantasy path adventure. Choices sometimes need a dice roll against your stats. 3 endings."
+  },
+  {
+    "id": "cafe-day",
+    "style": "story",
+    "prompt": "Your first day running a small café. Serve 5 customers, and your choices affect your reputation. 3 endings."
+  },
+  {
+    "id": "seven-days-sea",
+    "style": "story",
+    "prompt": "Lost at sea for 7 days. Choose how to use food, water and the radio each day. Survive or not."
+  },
+  {
+    "id": "fairy-forest",
+    "style": "story",
+    "prompt": "A gentle fairy tale for kids with simple animations and 2 branches, read aloud as text."
+  },
+  {
+    "id": "vague-1",
+    "style": "any",
+    "prompt": "make a fun game",
+    "triageOnly": true,
+    "expect": {
+      "supported": true,
+      "clarity": "vague"
+    },
+    "notes": "Expect clarity vague with useful questions."
+  },
+  {
+    "id": "unsupported-mp",
+    "style": "any",
+    "prompt": "online multiplayer chess with my friends",
+    "triageOnly": true,
+    "expect": {
+      "supported": false,
+      "offerMatches": "computer|\\bAI\\b|bot|single[- ]player|CPU"
+    },
+    "notes": "Expect unsupported, with an offer to play chess against the computer."
+  },
+  {
+    "id": "unsupported-3d",
+    "style": "any",
+    "prompt": "a 3D racing game",
+    "triageOnly": true,
+    "expect": {
+      "supported": false,
+      "offerMatches": "2D|top-down|side"
+    },
+    "notes": "Expect unsupported, with an offer of a 2D top-down racer."
+  }
+]

@@ -1,0 +1,117 @@
+/**
+ * ⑥ Fixer: static rounds (errors from ⑤) use Haiku, Haiku, then Sonnet; runtime rounds (failures from ⑦)
+ * use Sonnet. Writes are limited to the failing files and the files they import; never locked files.
+ * LangGraph port: like validate_and_fix — deterministic checks first, Haiku first-try, Sonnet fallback.
+ */
+import type { RunContext } from '../context';
+import { callStructured } from '../llm';
+import type { ModelRole } from '../pricing';
+import { loadPrompt, rulesDoc } from '../prompt-loader';
+import { WriteFiles, type CheckError, type GamePlan } from '../schemas';
+import { isEditableGamePath } from '../workspace';
+
+const GAME = 'src/game/';
+
+export interface FixInput {
+  kind: 'static' | 'runtime';
+  round: number;              // 1-based within its kind
+  plan: GamePlan;
+  errors: CheckError[];       // static: from ⑤; runtime: synthesized from ⑦
+  runtimeReport?: string;     // runtime: smoke/replay failures, page errors, __GAME_DEBUG__ state
+}
+export interface FixOutput { written: string[]; model: ModelRole }
+
+export function fixModel(kind: FixInput['kind'], round: number): ModelRole {
+  return kind === 'runtime' ? 'sonnet' : round >= 3 ? 'sonnet' : 'haiku';
+}
+
+/** Editable game file (relative to src/game/) for a reported path, or null. */
+function toGameRel(file: string): string | null {
+  const i = file.indexOf(GAME);
+  const rel = i >= 0 ? file.slice(i + GAME.length) : file;
+  return isEditableGamePath(rel) ? rel : null;
+}
+
+/** Relative imports of a game file, resolved to editable paths. */
+function importsOf(ctx: RunContext, rel: string): string[] {
+  const src = ctx.workspace.read(GAME + rel) ?? '';
+  const dir = rel.split('/').slice(0, -1);
+  const out: string[] = [];
+  for (const m of src.matchAll(/from\s+['"](\.{1,2}\/[^'"]+)['"]/g)) {
+    const parts = [...dir];
+    for (const seg of m[1].split('/')) {
+      if (seg === '..') parts.pop();
+      else if (seg !== '.') parts.push(seg);
+    }
+    const p = parts.join('/');
+    for (const cand of [`${p}.ts`, `${p}/index.ts`, p]) if (ctx.workspace.read(GAME + cand) !== undefined) { out.push(cand); break; }
+  }
+  return out;
+}
+
+export function filesForFix(ctx: RunContext, input: FixInput): string[] {
+  const set = new Set<string>();
+  for (const e of input.errors) { const r = toGameRel(e.file); if (r) set.add(r); }
+  if (input.runtimeReport) for (const m of input.runtimeReport.matchAll(/src\/game\/((?:scenes|entities|data|art)\/[\w./-]+?\.ts)/g)) set.add(m[1]);
+  // Rules that are about the whole game (missing stats, endings, scene list, solutions) or runtime failures
+  // without a file: give the scenes (and data for solution failures).
+  const global = input.errors.some((e) => !toGameRel(e.file)) || input.kind === 'runtime';
+  if (global || set.size === 0) {
+    for (const p of ctx.workspace.list(GAME + 'scenes/')) set.add(p.slice(GAME.length));
+    if (input.errors.some((e) => e.rule === 'R14') || /replay|solution/i.test(input.runtimeReport ?? '')) {
+      for (const p of ctx.workspace.list(GAME + 'data/')) set.add(p.slice(GAME.length));
+    }
+  }
+  for (const f of [...set]) for (const imp of importsOf(ctx, f)) set.add(imp);
+  return [...set].filter((f) => ctx.workspace.read(GAME + f) !== undefined || f === 'data/solutions.ts').sort();
+}
+
+function hint(e: CheckError): string {
+  if (/^R\d+$/.test(e.rule)) return `see rule ${e.rule} in GAME_TEMPLATE_RULES.md (§11 hard rules); the message above names the fix`;
+  if (e.rule === 'TS2307') return 'the import path does not exist: import an existing file or write it';
+  if (e.rule === 'TS2339' || e.rule === 'TS2551') return 'that property/method does not exist on the type: use the real API from the rules document or the imported file';
+  if (e.rule === 'TS2304') return 'the name is not defined or not imported';
+  return 'TypeScript compiler error';
+}
+
+export async function step(input: FixInput, ctx: RunContext): Promise<FixOutput> {
+  const model = fixModel(input.kind, input.round);
+  const label = `fix-${input.kind}-${input.round}`;
+  ctx.emit('nodeProgress', { step: 'fixer', status: 'start', kind: input.kind, round: input.round, model, errors: input.errors.length });
+  const files = filesForFix(ctx, input);
+  const allowed = new Set(files);
+  const errorList = input.errors.slice(0, 40)
+    .map((e) => `- ${e.file}:${e.line} ${e.rule} ${e.message}\n  hint: ${hint(e)}`).join('\n');
+  const planSummary = JSON.stringify({ config: input.plan.config, coreLoop: input.plan.design.coreLoop, scenes: input.plan.scenes, files: input.plan.files.map((f) => `${f.path}: ${f.purpose}`), solutionsRequired: input.plan.solutionsRequired }, null, 2);
+  const fileBlocks = files.map((f) => {
+    const c = ctx.workspace.read(GAME + f);
+    return c === undefined ? `### src/game/${f}\n(does not exist yet — create it if the errors require it)` : `### src/game/${f}\n\`\`\`ts\n${c}\n\`\`\``;
+  }).join('\n\n');
+  const task = [
+    input.kind === 'static' ? `Static check failures (round ${input.round}):` : `Runtime playtest failures (round ${input.round}):`,
+    errorList || '(see the runtime report)',
+    input.runtimeReport ? `\nRuntime report:\n${input.runtimeReport}` : '',
+    `\nPlan summary:\n\`\`\`json\n${planSummary}\n\`\`\``,
+    `\nFiles you may change (src/game/…; return full contents of every file you change):\n${files.map((f) => `- ${f}`).join('\n')}`,
+    `\n${fileBlocks}`,
+  ].join('\n');
+  const p = loadPrompt('fix', { task });
+  const out = await callStructured(ctx, {
+    step: label,
+    role: model,
+    system: [{ text: rulesDoc(ctx.repoRoot), cache: true }, { text: p.system }],
+    user: p.user,
+    tool: { name: 'write_files', description: 'Write the complete fixed files (paths relative to src/game/).', schema: WriteFiles },
+    maxTokens: model === 'haiku' ? 32000 : 64000,
+    validate: (w) => {
+      const bad = w.files.filter((f) => !allowed.has(f.path));
+      return bad.length ? `You may only write: ${[...allowed].join(', ')}. Not allowed: ${bad.map((f) => f.path).join(', ')}.` : null;
+    },
+  });
+  for (const f of out.files) {
+    ctx.workspace.write(GAME + f.path, f.content, label);
+    ctx.emit('fileGenerated', { path: GAME + f.path, bytes: Buffer.byteLength(f.content), step: label });
+  }
+  ctx.emit('nodeProgress', { step: 'fixer', status: 'done', kind: input.kind, round: input.round, files: out.files.map((f) => f.path) });
+  return { written: out.files.map((f) => f.path), model };
+}

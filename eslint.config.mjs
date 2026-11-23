@@ -19,6 +19,9 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
     // Vendored shadcn/ui components: never edited by hand, not linted.
     "src/components/ui/**",
+    // Generator run folders (AI-generated apps) and scratch scripts.
+    "runs/**",
+    "*-tmp.mjs",
   ]),
 ]);
 

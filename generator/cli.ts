@@ -1,0 +1,164 @@
+/**
+ * pnpm gen "<prompt>" [--answers '{"q1":"..."}'] [--no-playtest] [--screens] [--keep]
+ * pnpm gen:test [--ids a,b] [--style action] [--concurrency 2] [--budget 60] [--no-playtest] [--label baseline] [--keep]
+ */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline/promises';
+import { RunContext } from './context';
+import { loadGeneratorEnv } from './env';
+import { requireLlmEnv } from './llm';
+import { REPO_ROOT, runOne, type RunReport } from './run';
+import type { TriageResult } from './schemas';
+import * as triage from './steps/triage';
+import { writeSummary } from './summary';
+import { Workspace } from './workspace';
+
+const PER_RUN_CAP = 8;
+
+interface TestCase {
+  id: string; style: string; prompt: string; answers?: Record<string, string>; notes?: string;
+  triageOnly?: boolean; expect?: { supported?: boolean; clarity?: string; offerMatches?: string };
+}
+
+function flag(args: string[], name: string): string | undefined {
+  const i = args.indexOf(name);
+  return i >= 0 ? args[i + 1] : undefined;
+}
+
+async function askInTerminal(t: TriageResult): Promise<Record<string, string>> {
+  if (!process.stdin.isTTY) return {};
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  const answers: Record<string, string> = {};
+  console.log('\nA few quick questions (Enter = default):');
+  for (const q of t.questions) {
+    console.log(`\n${q.question}`);
+    q.options.forEach((o, i) => console.log(`  ${i + 1}) ${o}${o === q.default ? '  (default)' : ''}`));
+    const a = (await rl.question('> ')).trim();
+    const n = Number(a);
+    answers[q.id] = !a ? q.default : Number.isInteger(n) && q.options[n - 1] ? q.options[n - 1] : a;
+  }
+  rl.close();
+  return answers;
+}
+
+function liveLogger(prefix = '') {
+  let lastPlanChars = 0;
+  return (e: string, p: Record<string, unknown>) => {
+    if (e === 'stage') console.log(`${prefix}▶ ${p.name}${p.status ? ` (${p.status})` : ''}`);
+    else if (e === 'fileGenerated') console.log(`${prefix}  + ${p.path} (${p.bytes} B, ${p.step})`);
+    else if (e === 'costUpdate') console.log(`${prefix}  $ ${(p.step as string).padEnd(22)} +$${(p.usd as number).toFixed(4)}  total $${(p.total as number).toFixed(3)}`);
+    else if (e === 'nodeProgress') {
+      if (p.status === 'streaming') {
+        if (p.step === 'plan' && (p.chars as number) > lastPlanChars) { lastPlanChars = p.chars as number; process.stdout.write(`${prefix}  … plan ${p.chars} chars\r`); }
+        return;
+      }
+      const rest = Object.entries(p).filter(([k]) => k !== 'step' && k !== 'status').map(([k, v]) => `${k}=${Array.isArray(v) ? v.join(',') : typeof v === 'object' ? JSON.stringify(v) : v}`).join(' ');
+      console.log(`${prefix}  · ${p.step} ${p.status}${rest ? ` ${rest}` : ''}`);
+    }
+  };
+}
+
+function printResult(r: RunReport) {
+  console.log('\n──────── result ────────');
+  console.log(`status       ${r.status}${r.failedStep ? ` (failed at ${r.failedStep})` : ''}`);
+  if (r.failure) console.log(`why          ${r.failure}`);
+  if (r.plan) console.log(`game         ${r.plan.title} · ${r.plan.style} · ${r.plan.levels} level(s) · ${r.plan.files} files`);
+  console.log(`first try    ${r.firstTry ? 'yes' : 'no'} · fixer rounds static ${r.fixerRounds.static}, runtime ${r.fixerRounds.runtime}`);
+  console.log(`cost         $${r.cost.totalUsd.toFixed(3)}  (${Object.entries(r.cost.byStep).map(([k, v]) => `${k} $${v.usd.toFixed(3)}`).join(', ')})`);
+  console.log(`times        start screen ${r.times.t_startScreen ? (r.times.t_startScreen / 1000).toFixed(1) + ' s' : '—'} · playable ${r.times.t_playable ? (r.times.t_playable / 1000).toFixed(1) + ' s' : '—'} · total ${(r.times.total / 1000).toFixed(1)} s`);
+  if (r.playtest) console.log(`playtest     smoke ${r.playtest.smoke?.pass ? 'pass' : 'FAIL'} (${r.playtest.smoke?.avgFps ?? '—'} fps)${r.playtest.replay ? ` · replay ${r.playtest.replay.pass ? 'pass' : 'FAIL'} ${r.playtest.replay.levels.map((l) => `L${l.level}:${l.completed ? `✓${l.attempts > 1 ? `(${l.attempts})` : ''}` : '✗'}`).join(' ')}` : ''}`);
+  if (r.lockedRestored.length) console.log(`restored     ${r.lockedRestored.join(', ')}`);
+  if (r.choices.length) console.log(`choices      ${r.choices.join(' · ')}`);
+  console.log(`folder       runs/${r.id}`);
+}
+
+async function gen(args: string[]) {
+  const prompt = args.find((a, i) => !a.startsWith('--') && !(i > 0 && args[i - 1] === '--answers'));
+  if (!prompt) { console.error('Usage: pnpm gen "<prompt>" [--answers JSON] [--no-playtest] [--screens] [--keep]'); process.exit(1); }
+  const answers = flag(args, '--answers') ? JSON.parse(flag(args, '--answers')!) as Record<string, string> : undefined;
+  const r = await runOne(
+    { prompt, answers, ask: answers ? undefined : askInTerminal },
+    { playtest: !args.includes('--no-playtest'), screens: args.includes('--screens'), keep: args.includes('--keep'), interactive: true, costCap: PER_RUN_CAP },
+    liveLogger(),
+  );
+  printResult(r);
+  process.exit(r.status === 'playable' || r.status === 'compiles' ? 0 : 1);
+}
+
+export interface TriageExtraResult { id: string; prompt: string; correct: boolean; detail: string; costUsd: number }
+
+async function triageOnly(tc: TestCase): Promise<TriageExtraResult> {
+  const ctx = new RunContext(`triage-${tc.id}`, join(REPO_ROOT, 'runs', `triage-${tc.id}-${Date.now()}`), '', REPO_ROOT, new Workspace(), { playtest: false, screens: false, keep: false, interactive: false, costCap: PER_RUN_CAP });
+  try {
+    const t = await triage.step({ prompt: tc.prompt }, ctx);
+    const e = tc.expect ?? {};
+    const problems: string[] = [];
+    if (e.supported !== undefined && t.supported !== e.supported) problems.push(`supported=${t.supported}`);
+    if (e.clarity && t.clarity !== e.clarity) problems.push(`clarity=${t.clarity}`);
+    if (e.clarity === 'vague' && t.questions.length === 0) problems.push('no questions');
+    if (e.offerMatches && !new RegExp(e.offerMatches, 'i').test(t.offer ?? '')) problems.push(`offer="${t.offer ?? ''}"`);
+    const detail = `supported=${t.supported} clarity=${t.clarity} questions=${t.questions.map((q) => q.question).join(' / ') || '—'} offer=${t.offer ?? '—'}`;
+    return { id: tc.id, prompt: tc.prompt, correct: problems.length === 0, detail: problems.length ? `${problems.join(', ')} · ${detail}` : detail, costUsd: ctx.total };
+  } catch (err) {
+    return { id: tc.id, prompt: tc.prompt, correct: false, detail: `error: ${(err as Error).message}`, costUsd: ctx.total };
+  }
+}
+
+async function genTest(args: string[]) {
+  const all = JSON.parse(readFileSync(join(REPO_ROOT, 'generator/testset/prompts.json'), 'utf8')) as TestCase[];
+  const ids = flag(args, '--ids')?.split(',');
+  const style = flag(args, '--style');
+  const concurrency = Math.max(1, Number(flag(args, '--concurrency') ?? 2));
+  const budget = Number(flag(args, '--budget') ?? 60);
+  const label = flag(args, '--label') ?? 'run';
+  const playtestOn = !args.includes('--no-playtest');
+  const chosen = all.filter((t) => (!ids || ids.includes(t.id)) && (!style || t.style === style));
+  const builds = chosen.filter((t) => !t.triageOnly);
+  const extras = chosen.filter((t) => t.triageOnly);
+  const t0 = Date.now();
+  let spent = 0;
+  const reports: RunReport[] = [];
+  const skipped: string[] = [];
+  console.log(`gen:test "${label}" — ${builds.length} builds + ${extras.length} triage cases · concurrency ${concurrency} · budget $${budget}`);
+
+  const extraResults: TriageExtraResult[] = [];
+  for (const tc of extras) {
+    const r = await triageOnly(tc);
+    spent += r.costUsd;
+    extraResults.push(r);
+    console.log(`  ${r.correct ? '✓' : '✗'} triage ${tc.id}: ${r.detail}`);
+  }
+
+  let next = 0;
+  const worker = async () => {
+    while (next < builds.length) {
+      const tc = builds[next++];
+      if (spent >= budget) { skipped.push(tc.id); continue; }
+      console.log(`▶ ${tc.id} (${tc.style})`);
+      const r = await runOne(
+        { prompt: tc.prompt, testId: tc.id, expectedStyle: tc.style, answers: tc.answers, label },
+        { playtest: playtestOn, screens: false, keep: args.includes('--keep'), interactive: false, costCap: PER_RUN_CAP },
+      );
+      spent += r.cost.totalUsd;
+      reports.push(r);
+      console.log(`■ ${tc.id}: ${r.status}${r.failedStep ? ` @${r.failedStep}` : ''} · first try ${r.firstTry ? 'yes' : 'no'} · $${r.cost.totalUsd.toFixed(2)} · ${(r.times.total / 1000).toFixed(0)} s · spent $${spent.toFixed(2)}`);
+    }
+  };
+  await Promise.all(Array.from({ length: concurrency }, worker));
+
+  const files = writeSummary({ label, reports, extras: extraResults, skipped, budget, spent, wallMs: Date.now() - t0, playtest: playtestOn, cases: builds.map((b) => ({ id: b.id, style: b.style })) });
+  console.log(`\nsummary → ${files.md}\n          ${files.json}`);
+}
+
+async function main() {
+  loadGeneratorEnv(REPO_ROOT);
+  requireLlmEnv();
+  const [cmd, ...args] = process.argv.slice(2);
+  if (cmd === 'gen') await gen(args);
+  else if (cmd === 'test') await genTest(args);
+  else { console.error('usage: tsx generator/cli.ts gen|test …'); process.exit(1); }
+}
+
+main().catch((e) => { console.error('✗', e instanceof Error ? e.stack ?? e.message : e); process.exit(1); });
+

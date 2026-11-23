@@ -1,0 +1,10 @@
+- data/solutions.ts (required for this game): a scripted solution for every level, which a playtest robot replays. It must actually beat each level.
+  - Shape: `import type { SolutionStep } from '@/game/core/types';` then `export const solutions: Record<number, SolutionStep[]> = { 1: [...], 2: [...], ... }` with an entry for every level from 1 to config.levels.
+  - Each step has `at` = milliseconds of game time from the moment the level's scene is created (the clock pauses with the game). Three kinds:
+    - `{ at, action, down }`: press (down: true) or release (down: false) an action: left, right, up, down, action1, action2. Same as a player holding the key. Always release what you press.
+    - `{ at, pointer: { x, y, kind } }`: a mouse/touch event at logical WORLD coordinates; kind is 'down', 'move' or 'up'. A tap is a 'down' then an 'up' 40 ms later at the same point. A drag is 'down', several 'move's 16–30 ms apart, then 'up'.
+    - `{ at, choice }`: answer the next open dialog with a choice id ('' continues a dialog that has no choices). A choice step waits until a dialog is open.
+  - The level passes when the game calls this.levelComplete for that level (or this.gameOver with won: true on the last level) within the last step's time + 15 seconds.
+  - Leave generous margins: wait for intro tweens and deal animations to finish before the first input; space moves so each completes (if a move tweens for 90 ms, press every 150–200 ms); for movement games jump early rather than late.
+  - The replay seeds this.rng with a fixed seed, and you may add `export const replaySeed = '<text>'` to choose it. Never make a solution depend on random values you cannot predict: hand-made level data must be deterministic.
+  - solutions.ts is also imported in Node.js by the playtest: it may contain plain TypeScript (for example a small breadth-first search over your own level data that computes the moves), but it must not import Phaser or any file that imports Phaser. Importing your own pure data files is fine.

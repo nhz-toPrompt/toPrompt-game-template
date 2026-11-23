@@ -1,0 +1,154 @@
+/**
+ * ④ Game code (Sonnet, 3–4 calls in order): art + data (+ solutions) → entities → scenes.
+ * Each call gets the same cached system prefix: rules doc → common instructions + full example game → plan.
+ * LangGraph port: nodes `generate_game_art_data`, `generate_game_entities`, `generate_game_scenes`
+ * (each writes into generatedFiles; fileGenerated events stream to the builder).
+ */
+import ts from 'typescript';
+import type { RunContext } from '../context';
+import { exampleFiles } from '../examples';
+import { callStructured, type SystemPart } from '../llm';
+import { loadPrompt, rulesDoc } from '../prompt-loader';
+import { WriteFiles, type GamePlan } from '../schemas';
+import { isEditableGamePath } from '../workspace';
+
+const FULL_LIMIT = 6 * 1024;
+const GAME = 'src/game/';
+
+export interface CodeOutput { files: string[]; calls: number }
+
+interface CallSpec { name: 'code-art-data' | 'code-entities' | 'code-scenes'; folders: string[]; files: string[]; label: string }
+
+/** The cached system prefix shared by every code call (and, for its first block, by the fixer). */
+export function codeSystem(ctx: RunContext, plan: GamePlan): SystemPart[] {
+  const common = loadPrompt('code-common').system;
+  return [
+    { text: rulesDoc(ctx.repoRoot), cache: true },
+    { text: `${common}\n\n${exampleFiles(ctx.repoRoot, plan.config.style)}`, cache: true },
+    { text: `# The game plan (your spec)\n\n\`\`\`json\n${JSON.stringify(plan, null, 2)}\n\`\`\``, cache: true },
+  ];
+}
+
+export function planCalls(plan: GamePlan): CallSpec[] {
+  const files = plan.files.map((f) => f.path);
+  const inFolder = (...folders: string[]) => files.filter((p) => folders.includes(p.split('/')[0]));
+  const calls: CallSpec[] = [{ name: 'code-art-data', folders: ['art', 'data'], files: inFolder('art', 'data'), label: 'art + data' }];
+  const ents = inFolder('entities');
+  if (ents.length) calls.push({ name: 'code-entities', folders: ['entities'], files: ents, label: 'entities' });
+  const sceneFiles = inFolder('scenes');
+  const gameplay = plan.scenes.filter((s) => s.key !== 'Boot');
+  if (gameplay.length > 2) {
+    // Split: Boot + index + the start scene first, the remaining scenes second.
+    const start = plan.scenes.find((s) => s.key === plan.config.startScene)!;
+    const first = ['scenes/BootScene.ts', 'scenes/index.ts', start.file];
+    calls.push({ name: 'code-scenes', folders: ['scenes'], files: sceneFiles.filter((f) => first.includes(f)), label: 'scenes (Boot + main)' });
+    calls.push({ name: 'code-scenes', folders: ['scenes'], files: sceneFiles.filter((f) => !first.includes(f)), label: 'scenes (rest)' });
+  } else {
+    calls.push({ name: 'code-scenes', folders: ['scenes'], files: sceneFiles, label: 'scenes' });
+  }
+  return calls;
+}
+
+export async function step(input: { plan: GamePlan }, ctx: RunContext): Promise<CodeOutput> {
+  const { plan } = input;
+  const system = codeSystem(ctx, plan);
+  const written: string[] = [];
+  const calls = planCalls(plan);
+  for (const [i, call] of calls.entries()) {
+    ctx.emit('nodeProgress', { step: 'code', status: 'start', call: i + 1, of: calls.length, label: call.label });
+    const task = buildTask(ctx, plan, call);
+    const p = loadPrompt(call.name, {
+      task,
+      solutions: call.name === 'code-art-data' && plan.solutionsRequired ? loadPrompt('code-solutions').system : '',
+    });
+    let lastReport = 0;
+    const out = await callStructured(ctx, {
+      step: `${call.name}${calls.filter((c) => c.name === call.name).length > 1 ? `-${i}` : ''}`,
+      role: 'sonnet',
+      system,
+      user: `${p.system}\n\n${p.user}`,
+      tool: { name: 'write_files', description: 'Write complete source files (paths relative to src/game/).', schema: WriteFiles },
+      maxTokens: 64000,
+      onProgress: (chars) => {
+        if (chars - lastReport >= 4000) { lastReport = chars; ctx.emit('nodeProgress', { step: 'code', status: 'streaming', label: call.label, chars }); }
+      },
+      validate: (w) => validateWrites(w, call),
+    });
+    for (const f of out.files) {
+      ctx.workspace.write(GAME + f.path, f.content, call.name);
+      written.push(f.path);
+      ctx.emit('fileGenerated', { path: GAME + f.path, bytes: Buffer.byteLength(f.content), step: call.name });
+    }
+    ctx.emit('nodeProgress', { step: 'code', status: 'done', call: i + 1, label: call.label, files: out.files.map((f) => f.path) });
+  }
+  return { files: written, calls: calls.length };
+}
+
+function validateWrites(w: WriteFiles, call: CallSpec): string | null {
+  const errs: string[] = [];
+  for (const f of w.files) {
+    if (!isEditableGamePath(f.path)) errs.push(`"${f.path}" is outside the editable folders (scenes/, entities/, data/, art/; .ts files; paths relative to src/game/).`);
+    else if (!call.folders.includes(f.path.split('/')[0])) errs.push(`"${f.path}": this call writes only ${call.folders.map((d) => d + '/').join(' and ')} files.`);
+    if (/TODO|\.\.\. ?(rest|existing|same)/i.test(f.content) && f.content.length < 400) errs.push(`"${f.path}" looks like a placeholder; write the complete file.`);
+  }
+  const paths = w.files.map((f) => f.path);
+  const missing = call.files.filter((p) => !paths.includes(p));
+  if (missing.length) errs.push(`Missing planned files: ${missing.join(', ')}. Write all of them in this call.`);
+  return errs.length ? `Fix these and call write_files again with all files:\n${errs.map((e) => `- ${e}`).join('\n')}` : null;
+}
+
+function buildTask(ctx: RunContext, plan: GamePlan, call: CallSpec): string {
+  const planned = call.files.map((p) => {
+    const f = plan.files.find((x) => x.path === p)!;
+    return `- ${p}: ${f.purpose}${f.exports.length ? ` (exports: ${f.exports.join(', ')})` : ''}`;
+  }).join('\n');
+  // Files written by earlier AI calls (not the config step's game.config.ts and stub Boot/index).
+  const earlier = ctx.workspace.list(GAME).filter((p) => ctx.workspace.writes.some((w) => w.path === p && w.step !== 'config'));
+  const shown = earlier.map((p) => {
+    const content = ctx.workspace.read(p)!;
+    if (Buffer.byteLength(content) <= FULL_LIMIT) return `### ${p}\n\`\`\`ts\n${content}\n\`\`\``;
+    return `### ${p} (exports only — the file is larger than 6 KB)\n\`\`\`ts\n${extractExports(p, content)}\n\`\`\``;
+  });
+  return [
+    `Files to write in this call (${call.label}):`,
+    planned || '(none planned — write what this task needs)',
+    '',
+    `game.config.ts (already generated):\n\`\`\`ts\n${ctx.workspace.read(GAME + 'game.config.ts') ?? ''}\n\`\`\``,
+    shown.length ? `\nFiles already written by earlier calls:\n\n${shown.join('\n\n')}` : '',
+  ].join('\n');
+}
+
+/** Exported names and signatures (TypeScript compiler API) for files too large to include in full. */
+export function extractExports(path: string, content: string): string {
+  const sf = ts.createSourceFile(path, content, ts.ScriptTarget.Latest, true);
+  const out: string[] = [];
+  const isExported = (n: ts.Node) => ts.canHaveModifiers(n) && ts.getModifiers(n)?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword);
+  const sig = (n: ts.Node) => n.getText(sf).replace(/\s*\{[\s\S]*$/, '').replace(/\s+/g, ' ').trim();
+  for (const st of sf.statements) {
+    if (ts.isImportDeclaration(st)) continue;
+    if (!isExported(st) && !ts.isExportDeclaration(st) && !ts.isExportAssignment(st)) continue;
+    if (ts.isFunctionDeclaration(st)) out.push(`${sig(st)};`);
+    else if (ts.isClassDeclaration(st)) {
+      const members = st.members.filter((m) => !(ts.canHaveModifiers(m) && ts.getModifiers(m)?.some((x) => x.kind === ts.SyntaxKind.PrivateKeyword)))
+        .map((m) => {
+          if (ts.isPropertyDeclaration(m)) return `  ${m.getText(sf).replace(/\s*=[\s\S]*$/, '').replace(/;$/, '')};`;
+          if (ts.isMethodDeclaration(m) || ts.isConstructorDeclaration(m) || ts.isGetAccessor(m)) return `  ${sig(m)};`;
+          return '';
+        }).filter(Boolean);
+      out.push(`${sig(st)} {\n${members.join('\n')}\n}`);
+    } else if (ts.isVariableStatement(st)) {
+      for (const d of st.declarationList.declarations) {
+        const type = d.type ? `: ${d.type.getText(sf)}` : '';
+        let init = d.initializer;
+        while (init && (ts.isAsExpression(init) || ts.isSatisfiesExpression(init))) init = init.expression;
+        const keys = init && ts.isObjectLiteralExpression(init) ? ` = { ${init.properties.map((p) => p.name?.getText(sf)).filter(Boolean).join(', ')} }` : '';
+        out.push(`export const ${d.name.getText(sf)}${type}${keys};`);
+      }
+    } else if (ts.isInterfaceDeclaration(st) || ts.isTypeAliasDeclaration(st) || ts.isEnumDeclaration(st)) {
+      out.push(st.getText(sf));
+    } else {
+      out.push(st.getText(sf).slice(0, 300));
+    }
+  }
+  return out.join('\n');
+}

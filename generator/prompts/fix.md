@@ -1,0 +1,11 @@
+You are fixing a game built on the locked foundation described in GAME_TEMPLATE_RULES.md (in the system context above). The game failed an automated check. Make the smallest changes that fix every listed error without changing the game's design.
+
+How to fix:
+- Read each error, its rule and the fix hint. Check-game rule codes (R1…R14) are explained in the rules document; TS codes are TypeScript compiler errors.
+- Fix the cause, not the symptom: if a name is missing, export or import it; if an API does not exist on the foundation, use the one the rules document shows.
+- Runtime failures come from a real browser playtest: page errors and console errors (with stack traces when available), checks that failed (the game must show a changing canvas, update a HUD stat, restart cleanly, and keep the frame rate), and level-solution replays that did not complete. A replay failure means either the level cannot be beaten with data/solutions.ts or the solution is wrong: fix whichever is wrong, keeping the level fair.
+- Return complete file contents for every file you change, only from the files you were given. Never write core/ or game.config.ts.
+
+Respond only by calling write_files.
+---USER---
+{{task}}

@@ -1,0 +1,224 @@
+/**
+ * Runs one prompt through the steps: ① triage → ② plan → ③ config → ④ code → ⑤ checks ⇄ ⑥ fixer → ⑦ playtest ⇄ ⑥ → ⑧ report.
+ * Owns timing, cost and the event log (runs/<id>/events.jsonl). Steps only touch the Workspace; this file
+ * flushes it to the run app before checks and playtests.
+ * LangGraph port: this is the graph — each step is a node, the fix loops are conditional edges.
+ */
+import { appendFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { CostCapError, RunContext, type RunOptions } from './context';
+import type { CheckError, GamePlan, TriageResult } from './schemas';
+import * as checks from './steps/checks';
+import * as code from './steps/code';
+import * as config from './steps/config';
+import * as fixer from './steps/fixer';
+import * as plan from './steps/plan';
+import * as playtest from './steps/playtest';
+import * as triage from './steps/triage';
+import { Workspace } from './workspace';
+
+export const REPO_ROOT = resolve(__dirname, '..');
+const MAX_STATIC_ROUNDS = 3;
+const MAX_RUNTIME_ROUNDS = 2;
+
+export type RunStatus = 'playable' | 'compiles' | 'failed' | 'unsupported' | 'cost_cap' | 'error';
+
+export interface RunRequest {
+  prompt: string;
+  testId?: string;
+  expectedStyle?: string;
+  answers?: Record<string, string>;
+  /** Interactive answers (single-run mode); receives the questions, returns answers. */
+  ask?: (t: TriageResult) => Promise<Record<string, string>>;
+  label?: string;
+}
+
+export interface RunReport {
+  id: string;
+  testId?: string;
+  label?: string;
+  prompt: string;
+  status: RunStatus;
+  failedStep: string | null;
+  failure: string | null;
+  firstTry: boolean;
+  fixerRounds: { static: number; runtime: number };
+  errorRulesSeen: Record<string, number>;
+  lastErrors: CheckError[];
+  lockedRestored: string[];
+  cost: { totalUsd: number; byStep: RunContext['byStep'] };
+  times: { t_startScreen: number | null; t_playable: number | null; total: number };
+  triage: { supported: boolean; style: string; expectedStyle?: string; styleMatch?: boolean; clarity: string; questions: number; offer?: string } | null;
+  plan: { title: string; style: string; levels: number; files: number; solutionsRequired: boolean } | null;
+  choices: string[];
+  playtest: { passed: boolean; smoke: playtest.SmokeSummary | null; replay: playtest.ReplaySummary | null; rounds: number } | null;
+  startedAt: string;
+}
+
+function newRunId(testId?: string): string {
+  const ts = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '').replace('T', '-');
+  const rand = Math.random().toString(36).slice(2, 6);
+  return `${ts}-${testId ?? 'gen'}-${rand}`;
+}
+
+export async function runOne(req: RunRequest, options: RunOptions, onEvent?: (e: string, p: Record<string, unknown>) => void): Promise<RunReport> {
+  const id = newRunId(req.testId);
+  const runDir = join(REPO_ROOT, 'runs', id);
+  mkdirSync(runDir, { recursive: true });
+  const ws = new Workspace();
+  const ctx = new RunContext(id, runDir, join(runDir, 'app'), REPO_ROOT, ws, options);
+  const t0 = Date.now();
+  ctx.on((e, p) => {
+    appendFileSync(join(runDir, 'events.jsonl'), JSON.stringify({ t: Date.now() - t0, e, ...p }) + '\n');
+    onEvent?.(e, p);
+  });
+
+  const report: RunReport = {
+    id, testId: req.testId, label: req.label, prompt: req.prompt, status: 'error', failedStep: null, failure: null, firstTry: false,
+    fixerRounds: { static: 0, runtime: 0 }, errorRulesSeen: {}, lastErrors: [], lockedRestored: [],
+    cost: { totalUsd: 0, byStep: {} }, times: { t_startScreen: null, t_playable: null, total: 0 },
+    triage: null, plan: null, choices: [], playtest: null, startedAt: new Date().toISOString(),
+  };
+  const seen = (errs: CheckError[]) => { for (const e of errs) report.errorRulesSeen[e.rule] = (report.errorRulesSeen[e.rule] ?? 0) + 1; };
+  let current = 'triage';
+
+  const runChecks = async () => {
+    ws.flush(ctx.appDir);
+    const c = await checks.step({}, ctx);
+    report.lockedRestored.push(...c.restored);
+    seen(c.errors);
+    report.lastErrors = c.errors;
+    return c;
+  };
+  /** Static fix rounds until checks pass or the budget (shared by the whole run) is used up. */
+  const fixStatic = async (gp: GamePlan, c: checks.ChecksOutput) => {
+    while (!c.ok && report.fixerRounds.static < MAX_STATIC_ROUNDS) {
+      current = 'fixer';
+      report.fixerRounds.static++;
+      await fixer.step({ kind: 'static', round: report.fixerRounds.static, plan: gp, errors: c.errors }, ctx);
+      current = 'checks';
+      c = await runChecks();
+    }
+    return c;
+  };
+
+  try {
+    // ① Triage
+    ctx.emit('stage', { name: 'triage' });
+    const tri = await triage.step({ prompt: req.prompt }, ctx);
+    report.triage = {
+      supported: tri.supported, style: tri.style, expectedStyle: req.expectedStyle,
+      styleMatch: req.expectedStyle ? tri.style === req.expectedStyle : undefined,
+      clarity: tri.clarity, questions: tri.questions.length, offer: tri.offer,
+    };
+    if (!tri.supported) {
+      report.status = 'unsupported';
+      report.failure = `${tri.reason ?? ''} Offer: ${tri.offer ?? ''}`.trim();
+      return finish();
+    }
+    const given = tri.questions.length && req.ask ? await req.ask(tri) : (req.answers ?? {});
+    const answers = triage.resolveAnswers(tri, given);
+
+    // ② Plan
+    current = 'plan';
+    ctx.emit('stage', { name: 'plan' });
+    const gp = await plan.step({ prompt: req.prompt, triage: tri, answers }, ctx);
+    writeFileSync(join(runDir, 'plan.json'), JSON.stringify(gp, null, 2));
+    report.plan = { title: gp.config.title, style: gp.config.style, levels: gp.config.levels, files: gp.files.length, solutionsRequired: gp.solutionsRequired };
+    report.choices = gp.choices;
+
+    // ③ Config → start screen
+    current = 'config';
+    ctx.emit('stage', { name: 'config' });
+    await config.step({ plan: gp }, ctx);
+    report.times.t_startScreen = Date.now() - t0;
+
+    // ④ Code
+    current = 'code';
+    ctx.emit('stage', { name: 'code' });
+    await code.step({ plan: gp }, ctx);
+
+    // ⑤ Checks ⇄ ⑥ static fixer
+    current = 'checks';
+    ctx.emit('stage', { name: 'checks' });
+    let c = await fixStatic(gp, await runChecks());
+    if (!c.ok) return fail('checks', `${c.errors.length} check error(s) after ${report.fixerRounds.static} fix round(s)`);
+    if (!options.playtest) {
+      report.status = 'compiles';
+      report.firstTry = report.fixerRounds.static === 0;
+      return finish();
+    }
+
+    // ⑦ Playtest ⇄ ⑥ runtime fixer
+    current = 'playtest';
+    ctx.emit('stage', { name: 'playtest' });
+    let pt = await playtest.step({ plan: gp, round: 0 }, ctx);
+    while (!pt.passed && report.fixerRounds.runtime < MAX_RUNTIME_ROUNDS) {
+      seen(runtimeCauses(pt));
+      current = 'fixer';
+      report.fixerRounds.runtime++;
+      await fixer.step({ kind: 'runtime', round: report.fixerRounds.runtime, plan: gp, errors: [], runtimeReport: pt.report }, ctx);
+      current = 'checks';
+      c = await fixStatic(gp, await runChecks());
+      if (!c.ok) return fail('checks', `${c.errors.length} check error(s) after a runtime fix`);
+      current = 'playtest';
+      pt = await playtest.step({ plan: gp, round: report.fixerRounds.runtime }, ctx);
+    }
+    report.playtest = { passed: pt.passed, smoke: pt.smoke, replay: pt.replay, rounds: report.fixerRounds.runtime + 1 };
+    if (!pt.passed) {
+      seen(runtimeCauses(pt));
+      report.lastErrors = runtimeCauses(pt);
+      return fail('playtest', pt.report.split('\n').slice(0, 4).join(' | ') || 'playtest failed');
+    }
+    report.status = 'playable';
+    report.times.t_playable = Date.now() - t0;
+    report.firstTry = report.fixerRounds.static === 0 && report.fixerRounds.runtime === 0;
+    return finish();
+  } catch (e) {
+    if (e instanceof CostCapError) {
+      report.status = 'cost_cap';
+      report.failedStep = current;
+      report.failure = e.message;
+    } else {
+      report.status = 'error';
+      report.failedStep = current;
+      report.failure = (e as Error).message?.slice(0, 2000) ?? String(e);
+    }
+    return finish();
+  }
+
+  function fail(stepName: string, why: string): RunReport {
+    report.status = 'failed';
+    report.failedStep = stepName;
+    report.failure = why;
+    return finish();
+  }
+
+  function finish(): RunReport {
+    report.cost = { totalUsd: ctx.total, byStep: ctx.byStep };
+    report.times.total = Date.now() - t0;
+    writeFileSync(join(runDir, 'report.json'), JSON.stringify(report, null, 2) + '\n');
+    if (!options.keep) {
+      // Keep source and logs; drop the heavy, re-creatable parts.
+      rmSync(join(ctx.appDir, 'node_modules'), { recursive: true, force: true });
+      rmSync(join(ctx.appDir, '.next'), { recursive: true, force: true });
+    }
+    ctx.emit('stage', { name: 'done', status: report.status });
+    return report;
+  }
+}
+
+/** Runtime failures as CheckError-like causes (for "error rules seen" and the summary's top causes). */
+export function runtimeCauses(pt: playtest.PlaytestOutput): CheckError[] {
+  const out: CheckError[] = [];
+  if (!pt.smoke) out.push({ file: '(smoke)', line: 0, rule: 'SMOKE:crashed', message: 'smoke produced no report' });
+  else {
+    for (const c of pt.smoke.failedChecks) out.push({ file: '(smoke)', line: 0, rule: `SMOKE:${c}`, message: c });
+    for (const e of pt.smoke.errors.slice(0, 3)) out.push({ file: '(page)', line: 0, rule: 'RUNTIME:error', message: e.slice(0, 200) });
+  }
+  if (pt.replay && !pt.replay.pass) {
+    for (const l of pt.replay.levels.filter((x) => !x.completed)) out.push({ file: '(replay)', line: 0, rule: 'REPLAY:not-completed', message: `level ${l.level}: ${l.reasons.join(' | ').slice(0, 160)}` });
+    for (const e of pt.replay.errors.slice(0, 2)) out.push({ file: '(replay)', line: 0, rule: 'REPLAY:error', message: e.slice(0, 200) });
+  }
+  return out;
+}
