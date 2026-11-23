@@ -1,0 +1,95 @@
+# Local game generator (test bench)
+
+Turns a game prompt into a working game on this template's locked foundation, then measures how often that works.
+It is a test bench for toPrompt's future `GAME` pipeline: every step is written to be ported as a LangGraph node.
+
+## Setup
+
+Create `.env.generator` in the repo root (git-ignored; values are never printed or logged):
+
+```
+ANTHROPIC_API_KEY=…
+TP_MODEL_SONNET=<the Sonnet 4.6 model id toPrompt uses in production>
+TP_MODEL_HAIKU=<the Haiku 4.5 model id toPrompt uses in production>
+```
+
+The generator never guesses model ids and exits with a clear message if any of the three is missing.
+Check the wiring with one tiny call per model: `pnpm gen:llm-check`.
+
+## Run
+
+```bash
+pnpm gen "A cat jumps across rooftops collecting fish. 3 levels."   # one run, live output
+pnpm gen "…" --answers '{"q1":"Endless"}' --screens --keep        # preset answers, start-screen PNG, keep node_modules
+pnpm gen "…" --no-playtest                                         # stop after checks (status "compiles")
+pnpm gen:test --label baseline                                     # the whole test set (30 builds + 3 triage cases)
+pnpm gen:test --ids rooftop-cat,gem-match --concurrency 1 --budget 10
+pnpm gen:test --style physics --label physics-only
+```
+
+Limits: $8 per run (status `cost_cap`), `--budget` per test-set run (default $60; no new runs start after it).
+In single-run mode triage questions are asked in the terminal (Enter = default).
+
+## The flow
+
+| # | Step | Model | File | Future LangGraph node |
+|---|---|---|---|---|
+| ① | Triage: supported? style? clear? ≤3 questions with defaults, add-ons | Haiku | `steps/triage.ts`, `prompts/triage.md` | `triage_game` (pause point when questions are returned) |
+| ② | Game plan: config + design + files + choices (streamed) | Sonnet | `steps/plan.ts`, `prompts/plan.md` | `plan_game` (locked spec, like `plan_features`) |
+| ③ | Config: run app, `game.config.ts` from the plan, stub Boot, `defineGame` validation, optional start-screen PNG | none | `steps/config.ts` | `emit_game_config` + sandbox scaffold (start screen visible early) |
+| ④ | Code: art + data (+ solutions) → entities → scenes (3–4 calls, shared cached prefix) | Sonnet | `steps/code.ts`, `prompts/code-*.md` | `generate_game_art_data`, `generate_game_entities`, `generate_game_scenes` |
+| ⑤ | Checks: restore locked files, `tsc --noEmit`, `check:game --json` | none | `steps/checks.ts` | `game_checks` (+ restore from `foundation.lock.json`) |
+| ⑥ | Fixer: static rounds Haiku, Haiku, Sonnet; runtime rounds Sonnet (≤2) | Haiku → Sonnet | `steps/fixer.ts`, `prompts/fix.md` | like `validate_and_fix` (deterministic first, Haiku, Sonnet fallback) |
+| ⑦ | Playtest: dev server → smoke `normal` → replay every level solution | none | `steps/playtest.ts` (uses `pnpm smoke`, `pnpm replay`) | the convergence gate after delivery |
+| ⑧ | Report: `runs/<id>/report.json` | none | `run.ts` | final state / `project_traces` |
+
+Porting rules the code already follows:
+
+- Every step is `async function step(input, ctx): Promise<output>` with typed input/output (`schemas.ts` = future state annotation).
+- Steps read/write only the in-memory `Workspace` (`generatedFiles`); `run.ts` flushes it to `runs/<id>/app` for ⑤ and ⑦.
+  Deleted paths are tombstones (`Workspace.deleted`), like `sweptFilePaths`.
+- Progress goes through `ctx.emit(event, payload)` with the builder's SSE names: `nodeProgress`, `fileGenerated`, `costUpdate`, `stage` (↔ `postGenStage`).
+- Every LLM call goes through `llm.ts` (one wrapper: forced tool use + zod validation + one retry with the errors, prompt caching,
+  cost via `pricing.ts`, logs). In toPrompt this becomes the tracked wrapper that bills the user and enforces the cost cap.
+- Prompts live only in `prompts/*.md` (`---USER---` splits the static system part from the user template).
+
+Caching: the code and fixer calls share one system prefix — `GAME_TEMPLATE_RULES.md` → `code-common.md` + the full example
+game of the same style → the plan JSON — so calls 2–4 and the fixer read it from the cache (check `cache_read_input_tokens` in
+the call logs).
+
+## Statuses
+
+`playable` (⑦ passed) · `compiles` (`--no-playtest`, checks passed — never called playable) · `failed` (with the failed step)
+· `unsupported` (triage) · `cost_cap` · `error` (exception; the step is recorded). Every run keeps its folder.
+
+## Reading a run folder: `runs/<id>/`
+
+| File | What |
+|---|---|
+| `report.json` | status, failed step, firstTry, fixer rounds, error rules seen, locked files restored, cost per step, times, choices, playtest numbers |
+| `plan.json` | the full game plan |
+| `calls/NN-<step>.json` | every request (system, user, tool schema) and response (content, usage, stop reason) — how prompts get improved |
+| `events.jsonl` | the event stream with timestamps |
+| `smoke-r<N>.json`, `replay-r<N>.json` | playtest reports per round |
+| `start-screen.png` | with `--screens` |
+| `app/` | the generated app (source kept; `node_modules`/`.next` removed unless `--keep`) |
+
+Re-run a kept app by hand: `cd runs/<id>/app && pnpm install --offline && pnpm dev`.
+
+## The summary: `runs/summary-<label>-<timestamp>.md` / `.json`
+
+Per style and overall: first-try %, after-fixes %, the ≥80% gate per style, average/max cost, average `t_startScreen` and
+`t_playable`, average fixer rounds, triage style match; every run with its folder; the top 10 failure causes (check rule,
+TypeScript error code, or runtime/replay failure) with run ids; locked-file restores; the triage extras; spend and wall time.
+
+## Adding test cases
+
+Append to `testset/prompts.json`: `{ "id", "style", "prompt", "answers"?, "notes"? }` (style = what triage should say).
+Triage-only cases add `"triageOnly": true` and `"expect": { "supported"?, "clarity"?, "offerMatches"? }`.
+Never edit a prompt to make it pass, special-case an id, or weaken a check, smoke bar or the replay rule.
+
+## Level solutions
+
+Games with levels must ship `src/game/data/solutions.ts` (rule R14; format in GAME_TEMPLATE_RULES.md §9b). The playtest
+replays every level through `__GAME_DEBUG__.replay` on the game clock; physics games get 3 attempts, others 1.
+`pnpm replay` runs the same check by hand on any app.
