@@ -105,6 +105,7 @@ function startRun(body: Record<string, unknown>): Promise<string> {
     runOne(
       {
         prompt,
+        force: body.force === true,
         onStart: (id) => {
           run = { id, t0: Date.now(), events: [], clients: new Set(), done: false, stop };
           live.set(id, run);

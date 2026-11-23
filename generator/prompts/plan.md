@@ -45,3 +45,4 @@ Answers to the clarifying questions (defaults where the user did not answer):
 
 Reference: a finished game of the same style on this foundation (config and file list only, for scale and conventions):
 {{example}}
+{{override}}

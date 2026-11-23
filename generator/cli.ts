@@ -1,5 +1,6 @@
 /**
- * pnpm gen "<prompt>" | --prompt-file <file> [--answers '{"q1":"..."}'] [--no-playtest] [--screens] [--keep]
+ * pnpm gen "<prompt>" | --prompt-file <file> [--answers '{"q1":"..."}'] [--no-playtest] [--screens] [--keep] [--force]
+ *   --force: build even when triage says unsupported (the closest 2D single-player version)
  * pnpm gen:test [--ids a,b] [--style action] [--concurrency 2] [--budget 60] [--no-playtest] [--label baseline] [--keep] [--keep-going]
  *   Stops on the first failed build by default (no new builds start; running ones finish); --keep-going runs all.
  */
@@ -65,6 +66,8 @@ function printResult(r: RunReport) {
   console.log('\n──────── result ────────');
   console.log(`status       ${r.status}${r.failedStep ? ` (failed at ${r.failedStep})` : ''}`);
   if (r.failure) console.log(`why          ${r.failure}`);
+  if (r.status === 'unsupported') console.log('build anyway run again with --force to build the closest 2D single-player version');
+  if (r.triage?.forced) console.log('triage       said unsupported; built anyway (--force)');
   if (r.plan) console.log(`game         ${r.plan.title} · ${r.plan.style} · ${r.plan.levels} level(s) · ${r.plan.files} files`);
   console.log(`first try    ${r.firstTry ? 'yes' : 'no'} · fixer rounds static ${r.fixerRounds.static}, runtime ${r.fixerRounds.runtime}`);
   console.log(`cost         $${r.cost.totalUsd.toFixed(3)}  (${Object.entries(r.cost.byStep).map(([k, v]) => `${k} $${v.usd.toFixed(3)}`).join(', ')})`);
@@ -82,7 +85,7 @@ async function gen(args: string[]) {
   if (!prompt) { console.error('Usage: pnpm gen "<prompt>" | --prompt-file <file> [--answers JSON] [--no-playtest] [--screens] [--keep]'); process.exit(1); }
   const answers = flag(args, '--answers') ? JSON.parse(flag(args, '--answers')!) as Record<string, string> : undefined;
   const r = await runOne(
-    { prompt, answers, ask: answers ? undefined : askInTerminal },
+    { prompt, answers, ask: answers ? undefined : askInTerminal, force: args.includes('--force') },
     { playtest: !args.includes('--no-playtest'), screens: args.includes('--screens'), keep: args.includes('--keep'), interactive: true, costCap: PER_RUN_CAP },
     liveLogger(),
   );

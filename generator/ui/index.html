@@ -197,6 +197,7 @@ function handle(ev) {
     } else {
       log(t, `  · ${ev.step} ${st}${fmtKV(ev) ? ' ' + fmtKV(ev) : ''}`, ev.ok === false || ev.passed === false ? 'err' : (ev.ok === true || ev.passed === true ? 'okl' : ''));
       if (ev.step === 'triage' && st === 'done') step('triage', ev.supported === false ? 'failed' : 'done', t, `${ev.style} · ${ev.clarity}`);
+      if (ev.step === 'triage' && st === 'overridden') { S.forced = true; step('triage', 'warn', t, 'unsupported → building anyway'); }
       if (ev.step === 'plan' && st === 'done') step('plan', 'done', t, `${ev.title} · ${ev.levels} level(s)`);
       if (ev.step === 'config' && st === 'done') step('config', 'done', t, 'start screen ready');
       if (ev.step === 'code' && st === 'start') S.steps.code.note = `call ${ev.call}/${ev.of}: ${ev.label}`;
@@ -281,6 +282,19 @@ function render() {
   renderCalls();
 }
 
+async function startRun(prompt, force) {
+  const res = await fetch('/api/runs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, force, playtest: $('#opt-playtest').checked, screens: $('#opt-screens').checked, keep: $('#opt-keep').checked }) });
+  const j = await res.json();
+  if (!res.ok) throw new Error(j.error ?? 'failed');
+  await refreshRuns();
+  select(j.id);
+}
+
+async function buildAnyway(prompt) {
+  if (!prompt || !confirm('Build this anyway? Triage said it cannot be built as written; the generator will build the closest single-player 2D version (a new run, up to $8).')) return;
+  try { await startRun(prompt, true); } catch (err) { alert('Could not start: ' + err.message); }
+}
+
 async function stopRun() {
   if (!S || S.ended || !confirm('Stop this run? The AI call in progress is cancelled; what was spent so far is kept in the report.')) return;
   S.stopping = true; queueRender();
@@ -343,8 +357,10 @@ function renderResult() {
   const good = r.status === 'playable' || r.status === 'compiles';
   const pt = r.playtest;
   const ptLine = pt ? `smoke ${pt.smoke?.pass ? '<span class="ok">pass</span>' : '<span class="bad">FAIL</span>'} (${pt.smoke?.avgFps ?? '—'} fps)${pt.replay ? ` · replay ${pt.replay.pass ? '<span class="ok">pass</span>' : '<span class="bad">FAIL</span>'} ${pt.replay.levels.map((l) => `L${l.level}:${l.completed ? '✓' : '✗'}`).join(' ')}` : ''}` : '—';
+  setTimeout(() => { const b = $('#b-force'); if (b) b.onclick = () => buildAnyway(r.prompt); });
   show('#c-result', `<h3>Result <span class="chip ${r.status}">${esc(r.status)}</span></h3>
     ${r.failure ? `<div class="failbox">${r.failedStep ? `<b>Failed at ${esc(r.failedStep)}:</b> ` : ''}${esc(r.failure)}</div>` : ''}
+    ${r.status === 'unsupported' ? `<div class="row-actions" style="margin-top:10px"><button class="primary" id="b-force">Build anyway</button><span class="small muted">Starts a new run of this prompt that ignores the triage verdict and builds the closest single-player 2D version. Up to $8.</span></div>` : ''}
     <div class="kv" style="margin-top:8px">
       <div>first try</div><div>${r.firstTry ? '<span class="ok">yes</span>' : 'no'} · fixer rounds: static ${r.fixerRounds.static}, runtime ${r.fixerRounds.runtime}${r.undoneRounds?.length ? ` · ${r.undoneRounds.length} undone` : ''}</div>
       <div>cost</div><div>${usd(r.cost.totalUsd)}</div>
@@ -386,7 +402,8 @@ function renderTriagePlan() {
   if (!t && !p) return show('#c-plan', '');
   let html = '<h3>Triage &amp; plan</h3>';
   if (t) {
-    html += `<div class="kv"><div>supported</div><div>${t.supported ? '<span class="ok">yes</span>' : '<span class="bad">no</span>'}</div><div>style</div><div>${esc(t.style)}</div><div>clarity</div><div>${esc(t.clarity)}${t.questions?.length ? ` · ${t.questions.length} question(s)` : ''}</div>${t.addons?.length ? `<div>add-ons</div><div>${esc(t.addons.join(', '))}</div>` : ''}${t.reason ? `<div>reason</div><div>${esc(t.reason)}</div>` : ''}${t.offer ? `<div>offer</div><div>${esc(t.offer)}</div>` : ''}</div>`;
+    const forced = S.forced || S.report?.triage?.forced;
+    html += `<div class="kv"><div>supported</div><div>${t.supported ? '<span class="ok">yes</span>' : `<span class="bad">no</span>${forced ? ' · <span class="warnc">built anyway (your choice)</span>' : ''}`}</div><div>style</div><div>${esc(t.style)}</div><div>clarity</div><div>${esc(t.clarity)}${t.questions?.length ? ` · ${t.questions.length} question(s)` : ''}</div>${t.addons?.length ? `<div>add-ons</div><div>${esc(t.addons.join(', '))}</div>` : ''}${t.reason ? `<div>reason</div><div>${esc(t.reason)}</div>` : ''}${t.offer ? `<div>offer</div><div>${esc(t.offer)}</div>` : ''}</div>`;
   }
   if (p) {
     html += `<div class="round"><div style="font-weight:600;font-size:15px">${esc(p.title)}</div>${p.tagline ? `<div class="muted">${esc(p.tagline)}</div>` : ''}
@@ -515,11 +532,7 @@ $('#newrun').onsubmit = async (e) => {
   if (!prompt) { $('#prompt').focus(); return; }
   $('#go').disabled = true; $('#go').textContent = 'Starting…';
   try {
-    const res = await fetch('/api/runs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, playtest: $('#opt-playtest').checked, screens: $('#opt-screens').checked, keep: $('#opt-keep').checked }) });
-    const j = await res.json();
-    if (!res.ok) throw new Error(j.error ?? 'failed');
-    await refreshRuns();
-    select(j.id);
+    await startRun(prompt, false);
   } catch (err) {
     alert('Could not start: ' + err.message);
   } finally {

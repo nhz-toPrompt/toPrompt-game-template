@@ -31,6 +31,8 @@ export interface RunRequest {
   /** Interactive answers (single-run mode); receives the questions, returns answers. */
   ask?: (t: TriageResult) => Promise<Record<string, string>>;
   label?: string;
+  /** Build even when triage says unsupported ("build anyway"): the plan builds the closest 2D single-player version. */
+  force?: boolean;
   /** Called once with the run id and folder, before the first step (the UI uses it to follow the run). */
   onStart?: (id: string, runDir: string) => void;
 }
@@ -52,7 +54,7 @@ export interface RunReport {
   lockedRestored: string[];
   cost: { totalUsd: number; byStep: RunContext['byStep'] };
   times: { t_startScreen: number | null; t_playable: number | null; total: number };
-  triage: { supported: boolean; style: string; expectedStyle?: string; styleMatch?: boolean; clarity: string; questions: number; offer?: string } | null;
+  triage: { supported: boolean; style: string; expectedStyle?: string; styleMatch?: boolean; clarity: string; questions: number; offer?: string; reason?: string; forced?: boolean } | null;
   plan: { title: string; style: string; levels: number; files: number; solutionsRequired: boolean } | null;
   choices: string[];
   playtest: { passed: boolean; smoke: playtest.SmokeSummary | null; replay: playtest.ReplaySummary | null; rounds: number } | null;
@@ -132,10 +134,13 @@ export async function runOne(req: RunRequest, options: RunOptions, onEvent?: (e:
     report.triage = {
       supported: tri.supported, style: tri.style, expectedStyle: req.expectedStyle,
       styleMatch: req.expectedStyle ? tri.style === req.expectedStyle : undefined,
-      clarity: tri.clarity, questions: tri.questions.length, offer: tri.offer,
+      clarity: tri.clarity, questions: tri.questions.length, offer: tri.offer, reason: tri.reason,
+      forced: !tri.supported && !!req.force,
     };
     ctx.emit('nodeProgress', { step: 'triage', status: 'detail', supported: tri.supported, style: tri.style, clarity: tri.clarity, reason: tri.reason, offer: tri.offer, addons: tri.addons, questions: tri.questions });
-    if (!tri.supported) {
+    if (!tri.supported && req.force) {
+      ctx.emit('nodeProgress', { step: 'triage', status: 'overridden', reason: tri.reason, offer: tri.offer });
+    } else if (!tri.supported) {
       report.status = 'unsupported';
       report.failure = `${tri.reason ?? ''} Offer: ${tri.offer ?? ''}`.trim();
       return finish();
@@ -147,7 +152,7 @@ export async function runOne(req: RunRequest, options: RunOptions, onEvent?: (e:
     ctx.checkCancelled();
     current = 'plan';
     ctx.emit('stage', { name: 'plan' });
-    const gp = await plan.step({ prompt: req.prompt, triage: tri, answers }, ctx);
+    const gp = await plan.step({ prompt: req.prompt, triage: tri, answers, forced: !tri.supported && !!req.force }, ctx);
     writeFileSync(join(runDir, 'plan.json'), JSON.stringify(gp, null, 2));
     report.plan = { title: gp.config.title, style: gp.config.style, levels: gp.config.levels, files: gp.files.length, solutionsRequired: gp.solutionsRequired };
     report.choices = gp.choices;

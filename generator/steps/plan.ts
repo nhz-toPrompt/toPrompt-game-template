@@ -9,7 +9,13 @@ import { loadPrompt, rulesDoc } from '../prompt-loader';
 import { GamePlan, type TriageResult } from '../schemas';
 import { isEditableGamePath } from '../workspace';
 
-export interface PlanInput { prompt: string; triage: TriageResult; answers: Record<string, string> }
+export interface PlanInput {
+  prompt: string;
+  triage: TriageResult;
+  answers: Record<string, string>;
+  /** The user chose "build anyway" after triage said unsupported. */
+  forced?: boolean;
+}
 
 export async function step(input: PlanInput, ctx: RunContext): Promise<GamePlan> {
   ctx.emit('nodeProgress', { step: 'plan', status: 'start' });
@@ -21,6 +27,9 @@ export async function step(input: PlanInput, ctx: RunContext): Promise<GamePlan>
     triage: JSON.stringify({ style: input.triage.style, clarity: input.triage.clarity, addons: input.triage.addons }, null, 2),
     answers,
     example: exampleSummary(ctx.repoRoot, input.triage.style),
+    override: input.forced
+      ? `\nThe triage step judged this request not buildable as written (${input.triage.reason ?? 'no reason given'}) and offered: ${input.triage.offer ?? '—'}. The user chose to build it anyway. Build the closest single-player 2D game on this foundation that keeps as much of the request as possible, and list in choices what you changed and why.`
+      : '',
   });
   let lastReport = 0;
   const plan = await callStructured(ctx, {

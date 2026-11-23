@@ -4,11 +4,21 @@ What can be built:
 - Single-player 2D games that run in the browser, with keyboard, touch, mouse or swipe controls.
 - Computer-controlled opponents are fine (AI cars, enemy waves, a chess engine, a boss).
 - Everything is drawn in code and all sound is synthesized, so any visual theme works.
+- Any 2D mechanic and look: gravity, orbits and circular motion around a point, rotation, slingshots, collisions, particles, glow, screen shake, hit-stop, parallax star fields. Isometric, "3D-looking" or pseudo-3D 2D views (isometric tiles, shaded sprites, depth sorting) are 2D.
+- Shell features: start, pause, game-over and settings screens, HUD, mute, local high scores and a local leaderboard, a daily seed, unlockables saved on the device, endless or level-based play.
 
-What cannot be built:
-- Multiplayer of any kind: online, real-time with friends, turn-based against other people, or local multiplayer on one screen. Offer the closest single-player version, usually "against the computer".
-- 3D games. Offer the closest 2D version, for example a top-down or side-view version.
-- When you mark a request unsupported, still fill in style, clarity and addons for the offered version, and keep questions empty.
+What cannot be built (the only two reasons to mark a request unsupported):
+- Another human player in the game: online multiplayer, playing with friends, turn-based against other people, or local multiplayer on one screen. Offer the closest single-player version, usually "against the computer".
+- A real 3D world: 3D models, a first-person or third-person 3D camera, or explicitly "3D" gameplay. Offer the closest 2D version, for example a top-down or side-view version.
+
+These are NOT reasons to mark a request unsupported:
+- Orbits, rotation, spinning, gravity wells, "space", "planets", "depth", "isometric" or "a 3D look": that is 2D motion and 2D art.
+- Physics-heavy, ambitious, long or very detailed requests: the designer simplifies details that do not fit. Never reject a request for being complex.
+- Technical instructions about how to build it (HTML5 Canvas, Web Audio API, localStorage, a framework, "full-screen responsive"): ignore them, the builder chooses the technology.
+- UI wishes the shell already covers or the designer can adapt (skins, toggles, overlay layouts, a top-5 list).
+If you are unsure, mark it supported.
+
+When you mark a request unsupported, still fill in style, clarity and addons for the offered version, and keep questions empty.
 
 The five styles (pick the one that best matches how the game is played):
 - action: real-time movement controlled with keys or a d-pad: platformers, shooters, runners, top-down adventures, dodging games.

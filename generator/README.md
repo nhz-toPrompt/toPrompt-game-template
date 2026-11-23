@@ -30,6 +30,8 @@ pnpm gen:ui        # → http://127.0.0.1:4600
   fix round changed (and whether it was undone), smoke checks and level replays, screenshots, and every AI call
   (tokens, cost, raw request/response JSON).
 - **Stop run:** cancels the AI call in flight and kills running checks/playtests; the run ends as `cancelled`.
+- **Build anyway:** on a run triage marked unsupported, starts a new run of the same prompt that overrides the verdict;
+  the plan builds the closest single-player 2D version and lists what it changed in its choices (CLI: `--force`).
 - **Play:** starts the generated game's dev server on a free port and embeds it (or open it in a new tab).
 - **History:** every run in `runs/` (including CLI and gen:test runs), rebuilt from its saved `events.jsonl`.
 
@@ -42,6 +44,7 @@ pnpm gen "A cat jumps across rooftops collecting fish. 3 levels."   # one run, l
 pnpm gen "…" --answers '{"q1":"Endless"}' --screens --keep        # preset answers, start-screen PNG, keep node_modules
 pnpm gen "…" --no-playtest                                         # stop after checks (status "compiles")
 pnpm gen --prompt-file my-prompt.md --screens --keep                 # long prompts with quotes: put them in a file
+pnpm gen "…" --force                                              # build even if triage says unsupported
 pnpm gen:test --label baseline                                     # the whole test set (30 builds + 3 triage cases); stops on the first failed build
 pnpm gen:test --label baseline --keep-going                        # … run every build even after failures
 pnpm gen:test --ids rooftop-cat,gem-match --concurrency 1 --budget 10
