@@ -105,14 +105,14 @@ function readSmoke(file: string): SmokeSummary | null {
 export function readReplay(file: string, required: boolean): ReplaySummary | null {
   if (!existsSync(file)) return { pass: !required, levels: [], errors: ['replay produced no report'] };
   type RawProof = { completed: boolean; attempts: number; results: Array<{ reason: string; trace?: Array<{ after: string; t: number; state: unknown }> }>; debug?: unknown; stat?: string; min?: number };
-  const j = JSON.parse(readFileSync(file, 'utf8')) as { passed: boolean; levels: Array<{ level: number; completed: boolean; attempts: number; results: Array<{ reason: string; trace?: Array<{ after: string; t: number; state: unknown }> }>; debug?: unknown }>; errors: string[]; note?: string; demo?: RawProof; lose?: RawProof | null };
+  const j = JSON.parse(readFileSync(file, 'utf8')) as { passed: boolean; levels: Array<{ level: number; completed: boolean; attempts: number; results: Array<{ reason: string; trace?: Array<{ after: string; t: number; state: unknown }> }>; debug?: unknown }>; errors: string[]; note?: string; demo?: RawProof; lose?: RawProof | null; partial?: boolean };
   const proof = (p: RawProof): ProofSummary => ({ completed: p.completed, attempts: p.attempts, reasons: p.results.map((r) => r.reason), trace: p.completed ? undefined : p.results[p.results.length - 1]?.trace, stat: p.stat, min: p.min });
   return {
-    pass: j.passed,
+    pass: j.passed && !j.partial,
     demo: j.demo ? proof(j.demo) : undefined,
     lose: j.lose === null ? null : j.lose ? proof(j.lose) : undefined,
     levels: j.levels.map((l) => ({ level: l.level, completed: l.completed, attempts: l.attempts, reasons: l.results.map((r) => r.reason), trace: l.completed ? undefined : l.results[l.results.length - 1]?.trace })),
-    errors: j.errors.concat(j.note ? [j.note] : []),
+    errors: j.errors.concat(j.note ? [j.note] : [], j.partial ? ['the replay was killed before it finished (time limit); results above are what it got through'] : []),
     debug: j.levels.filter((l) => !l.completed).map((l) => ({ level: l.level, debug: l.debug })),
   };
 }
@@ -161,6 +161,9 @@ export function buildReport(smoke: SmokeSummary | null, replay: ReplaySummary | 
       out.push(lines.join('\n'));
     }
   }
+  // Known runtime traps, explained (the stack of these errors is all Phaser, no game frame).
+  const allErrors = [...(smoke?.errors ?? []), ...(replay?.errors ?? [])].join('\n');
+  if (/getLength|collideSpriteVsGroup|collideHandler/.test(allErrors)) out.push('- hint: a physics collider/overlap still points at a group or body that a scene restart destroyed. Create groups, colliders and overlaps in onCreate on every start (never keep them in module or class-static variables across restarts), and destroy colliders you add later in onShutdown.');
   const compile = devLog.split('\n').filter((l) => /error|Error|⨯/.test(l)).slice(-8).join('\n');
   if (compile && out.length) out.push(`- dev server log (errors):\n${compile.slice(0, 2000)}`);
   return out.join('\n');

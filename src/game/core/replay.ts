@@ -49,6 +49,11 @@ export interface ReplayApi {
 }
 
 const WALL_LIMIT_FACTOR = 4; // safety net if the game clock stalls (e.g. paused)
+/** No frame for this long (wall clock) = the game loop stopped. An uncaught error in a game update stops
+ *  Phaser's loop for good; the replay used to wait forever on a frozen game. */
+const LOOP_STALL_MS = 5000;
+/** The level's scene must be created within this long. */
+const START_LIMIT_MS = 30_000;
 const TRACE_MAX = 30;
 const GROUP_MAX = 12;
 
@@ -123,6 +128,8 @@ export function createReplayApi(game: Phaser.Game): ReplayApi {
       let pendingDialog: string | null = null;
       const held = new Set<Action>();
       const wallStart = performance.now();
+      let lastFrameWall = performance.now();
+      let done = false;
       const offs: Array<() => void> = [];
       const stats: Record<string, string | number> = {};
       const fed: string[] = [];
@@ -133,7 +140,11 @@ export function createReplayApi(game: Phaser.Game): ReplayApi {
       };
 
       const finish = (completed: boolean, reason: string) => {
-        if (!completed && started) { if (trace.length >= TRACE_MAX) trace.pop(); snap(); }
+        if (done) return;
+        done = true;
+        // The scene may be broken (that can be why we are here): never let the trace throw.
+        if (!completed && started) { try { if (trace.length >= TRACE_MAX) trace.pop(); snap(); } catch { /* broken scene */ } }
+        window.clearInterval(watchdog);
         offs.forEach((f) => f());
         game.events.off(Phaser.Core.Events.PRE_STEP, tick);
         held.forEach((a) => EventBus.emit('touch-input', { action: a, down: false }));
@@ -141,6 +152,22 @@ export function createReplayApi(game: Phaser.Game): ReplayApi {
         resolve({ completed, ms: Math.round(elapsed), reason, ...(completed ? {} : { trace }) });
       };
       running = () => finish(false, 'replaced by another replay');
+
+      // Watchdog on a plain timer, independent of the game loop (which is what may have died).
+      const watchdog = window.setInterval(() => {
+        const now = performance.now();
+        if (!started && now - wallStart > START_LIMIT_MS) finish(false, `the level never started (no ${String(game.registry.get('startSceneKey'))} scene created within ${START_LIMIT_MS / 1000} s)`);
+        else if (started && now - lastFrameWall > LOOP_STALL_MS) {
+          const err = (window as unknown as { __GAME_DEBUG__?: { lastError?: string | null } }).__GAME_DEBUG__?.lastError;
+          finish(false, `the game loop stopped (no frame for ${LOOP_STALL_MS / 1000} s)${err ? `: ${err}` : ' — an uncaught error in the game usually does this'}`);
+        } else if (now - wallStart > limit * WALL_LIMIT_FACTOR + START_LIMIT_MS) finish(false, 'wall-clock timeout (game clock stalled?)');
+      }, 250);
+      // An uncaught error in game code fails the replay at once, with the message.
+      const onError = (ev: ErrorEvent) => finish(false, `game crashed: ${ev.message || String(ev.error)}`);
+      const onRejection = (ev: PromiseRejectionEvent) => finish(false, `game crashed (unhandled promise rejection): ${String(ev.reason)}`);
+      window.addEventListener('error', onError);
+      window.addEventListener('unhandledrejection', onRejection);
+      offs.push(() => { window.removeEventListener('error', onError); window.removeEventListener('unhandledrejection', onRejection); });
 
       const until = opts.until ?? 'level';
       offs.push(EventBus.on('stat', ({ key, value }) => {
@@ -158,6 +185,7 @@ export function createReplayApi(game: Phaser.Game): ReplayApi {
       }));
 
       function tick(_time: number, delta: number) {
+        lastFrameWall = performance.now();
         if (!started) return;
         elapsed += delta;
         while (next < ordered.length && ordered[next].at <= elapsed) {
@@ -184,7 +212,6 @@ export function createReplayApi(game: Phaser.Game): ReplayApi {
           else if (typeof until === 'object') finish(false, `timeout after ${Math.round(elapsed)} ms game time (${fed}): ${until.stat} stayed at ${stats[until.stat] ?? 'never updated'}, needed ≥ ${until.min}`);
           else finish(false, `timeout after ${Math.round(elapsed)} ms game time (${fed})`);
         }
-        else if (performance.now() - wallStart > limit * WALL_LIMIT_FACTOR) finish(false, 'wall-clock timeout (game clock stalled?)');
       }
       game.events.on(Phaser.Core.Events.PRE_STEP, tick);
 
