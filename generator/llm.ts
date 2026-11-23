@@ -59,6 +59,8 @@ export interface StructuredCall<T> {
   maxTokens: number;
   /** Extra semantic validation; return an error message to send back to the model once. */
   validate?: (data: T) => string | null;
+  /** One more retry (3 attempts) when the second attempt fails for a different reason than the first. */
+  extraRetryOnNewProblem?: boolean;
   /** Live progress while the tool input streams (characters of JSON so far). */
   onProgress?: (chars: number) => void;
 }
@@ -100,7 +102,10 @@ export async function callStructured<T>(ctx: RunContext, call: StructuredCall<T>
   const messages: Anthropic.MessageParam[] = [{ role: 'user', content: call.user }];
 
   let lastError = '';
-  for (let attempt = 0; attempt < 2; attempt++) {
+  const problems: string[] = [];
+  for (let attempt = 0; attempt < 3; attempt++) {
+    // Attempt 3 only when allowed and the model made progress (attempt 2 failed for a new reason).
+    if (attempt === 2 && !(call.extraRetryOnNewProblem && problems[1] !== problems[0])) break;
     const forced = !forcedUnsupported.has(model);
     const sys = forced ? system : [...system, { type: 'text' as const, text: `Respond only by calling the ${call.tool.name} tool exactly once.` }];
     const request: Anthropic.MessageCreateParamsNonStreaming = {
@@ -164,6 +169,7 @@ export async function callStructured<T>(ctx: RunContext, call: StructuredCall<T>
     });
     if (!problem && data !== null) return data;
     lastError = problem ?? 'unknown';
+    problems.push(lastError);
     // Retry once with the errors sent back.
     messages.push({ role: 'assistant', content: message.content });
     messages.push({

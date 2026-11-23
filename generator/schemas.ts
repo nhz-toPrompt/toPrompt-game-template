@@ -74,7 +74,7 @@ export const GamePlan = z.object({
     coreLoop: z.string(),
     entities: z.array(z.object({ name: z.string(), role: z.string(), behaviour: z.string() })),
     content: z.object({
-      levels: z.array(z.object({ n: z.number().int().min(1), name: z.string(), goal: z.string(), layout: z.string() })),
+      levels: z.array(z.object({ n: z.number().int().min(1), name: z.string(), goal: z.string(), layout: z.string() })).default([]).describe('hand-made levels; empty for endless games'),
       endless: z.string().optional().describe('rules for endless games (no hand-made levels)'),
     }),
     scoring: z.string(),

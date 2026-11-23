@@ -43,12 +43,17 @@ export async function step(input: PlanInput, ctx: RunContext): Promise<GamePlan>
       if (chars - lastReport >= 1500) { lastReport = chars; ctx.emit('nodeProgress', { step: 'plan', status: 'streaming', chars }); }
     },
     validate: (g) => validatePlan(g, input.triage),
+    extraRetryOnNewProblem: true,
   });
   ctx.emit('nodeProgress', { step: 'plan', status: 'done', title: plan.config.title, files: plan.files.length, levels: plan.config.levels });
   return plan;
 }
 
 export function validatePlan(g: GamePlan, t: TriageResult): string | null {
+  // Add-ons are flags decided by triage; the plan copies them. Normalize instead of failing the run over a copy
+  // (a plan once added leaderboard/cloudSave/accounts "per the user's competitive requirements" to a prompt that
+  // asked only for a local top 5 and a daily challenge).
+  g.config.addons = [...t.addons];
   const errs: string[] = [];
   const c = g.config;
   if (c.style !== t.style) errs.push(`config.style must be "${t.style}" (the triaged style).`);
@@ -67,6 +72,6 @@ export function validatePlan(g: GamePlan, t: TriageResult): string | null {
   const keys = c.hud.map((h) => h.key);
   if (new Set(keys).size !== keys.length) errs.push('hud keys must be unique.');
   for (const h of c.hud) if ((h.format === 'hearts' || h.format === 'bar') && !h.max) errs.push(`hud "${h.key}" (${h.format}) needs max.`);
-  for (const a of c.addons) if (!t.addons.includes(a)) errs.push(`config.addons: "${a}" was not requested.`);
+  // config.addons is not checked here: plan.step overwrites it with triage's list (add-ons are triage's decision).
   return errs.length ? `The plan has problems:\n${errs.map((e) => `- ${e}`).join('\n')}` : null;
 }
