@@ -42,14 +42,17 @@ export async function step(input: PlanInput, ctx: RunContext): Promise<GamePlan>
     onProgress: (chars) => {
       if (chars - lastReport >= 1500) { lastReport = chars; ctx.emit('nodeProgress', { step: 'plan', status: 'streaming', chars }); }
     },
-    validate: (g) => validatePlan(g, input.triage),
+    validate: (g) => validatePlan(g, input.triage, input.prompt),
     extraRetryOnNewProblem: true,
   });
   ctx.emit('nodeProgress', { step: 'plan', status: 'done', title: plan.config.title, files: plan.files.length, levels: plan.config.levels });
   return plan;
 }
 
-export function validatePlan(g: GamePlan, t: TriageResult): string | null {
+/** The request asks for pixel / retro art (the only case where pixel-art methods are allowed; rules §8b). */
+export const PIXEL_REQUEST = /\b(pixel|pixels|pixel-?art|pixelated|retro|8-?bit|16-?bit|low-?res|chiptune|nes|snes|game ?boy)\b/i;
+
+export function validatePlan(g: GamePlan, t: TriageResult, prompt = ''): string | null {
   // Add-ons are flags decided by triage; the plan copies them. Normalize instead of failing the run over a copy
   // (a plan once added leaderboard/cloudSave/accounts "per the user's competitive requirements" to a prompt that
   // asked only for a local top 5 and a daily challenge).
@@ -72,6 +75,15 @@ export function validatePlan(g: GamePlan, t: TriageResult): string | null {
   const keys = c.hud.map((h) => h.key);
   if (new Set(keys).size !== keys.length) errs.push('hud keys must be unique.');
   for (const h of c.hud) if ((h.format === 'hearts' || h.format === 'bar') && !h.max) errs.push(`hud "${h.key}" (${h.format}) needs max.`);
+  // Art (rules §8b). Pixel art drawn blind as character grids came out as blobs (a BMX bike typed as 32×24 pixels):
+  // vector art unless the request asks for pixel/retro art.
+  if (!PIXEL_REQUEST.test(prompt)) {
+    const pixelSprites = g.design.art.sprites.filter((sp) => sp.method === 'fromPixels' || sp.method === 'spritesheetFromPixels').map((sp) => sp.key);
+    if (c.pixelArt) errs.push('config.pixelArt must be false: the request does not ask for pixel or retro art (rules §8b: shaded vector art by default).');
+    if (c.theme.font === 'pixel') errs.push('theme.font "pixel" is only for pixel-art games: use "sans" or "rounded".');
+    if (pixelSprites.length) errs.push(`art sprites ${pixelSprites.join(', ')} use pixel-art methods: draw them as shaded vector art with fromCanvas / spritesheetFromCanvas / fromSVG (the request does not ask for pixel art).`);
+  }
+  if ((c.style === 'action' || c.style === 'physics') && g.design.art.layers.length < 3) errs.push('design.art.layers needs at least 3 layers behind the playfield for a world game (sky, far, mid…; rules §8b).');
   // config.addons is not checked here: plan.step overwrites it with triage's list (add-ons are triage's decision).
   return errs.length ? `The plan has problems:\n${errs.map((e) => `- ${e}`).join('\n')}` : null;
 }

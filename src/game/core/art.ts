@@ -141,6 +141,57 @@ export function spritesheetFromPixels(scene: Phaser.Scene, key: string, frames: 
   applyHiDpi(tex, s);
 }
 
+/**
+ * Vector animation frames drawn with the Canvas 2D API (paths, arcs, gradients), laid out left→right.
+ * `draw(ctx, i)` draws frame i in logical units (0..fw × 0..fh, clipped to the frame). Frames are named 0..count-1
+ * (use anims.generateFrameNumbers). This is the default way to make an animated character or vehicle.
+ */
+export function spritesheetFromCanvas(scene: Phaser.Scene, key: string, fw: number, fh: number, count: number, draw: (ctx: CanvasRenderingContext2D, frame: number) => void): void {
+  if (scene.textures.exists(key)) return;
+  const { tex, ctx, s } = createCanvasTexture(scene, key, fw * count, fh);
+  for (let i = 0; i < count; i++) {
+    ctx.save();
+    ctx.translate(i * fw, 0);
+    ctx.beginPath();
+    ctx.rect(0, 0, fw, fh);
+    ctx.clip();
+    draw(ctx, i);
+    ctx.restore();
+  }
+  ctx.restore();
+  for (let i = 0; i < count; i++) tex.add(i, 0, Math.round(i * fw * s), 0, Math.round(fw * s), Math.round(fh * s));
+  tex.refresh();
+  applyHiDpi(tex, s);
+}
+
+function parseHex(hex: string): [number, number, number] {
+  let h = hex.replace('#', '');
+  if (h.length === 3) h = h.split('').map((c) => c + c).join('');
+  const n = parseInt(h.slice(0, 6), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+function toHex(r: number, g: number, b: number): string {
+  const c = (v: number) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0');
+  return `#${c(r)}${c(g)}${c(b)}`;
+}
+
+/** Shade a hex colour: amount > 0 lightens toward white, < 0 darkens toward black (-1..1). For gradients/rims/highlights. */
+export function tone(hex: string, amount: number): string {
+  const [r, g, b] = parseHex(hex);
+  const t = Math.max(-1, Math.min(1, amount));
+  const target = t >= 0 ? 255 : 0;
+  const k = Math.abs(t);
+  return toHex(r + (target - r) * k, g + (target - g) * k, b + (target - b) * k);
+}
+
+/** Mix two hex colours (t = 0 → a, 1 → b). For atmospheric fade: far layers mix toward the sky colour. */
+export function mix(a: string, b: string, t: number): string {
+  const [r1, g1, b1] = parseHex(a);
+  const [r2, g2, b2] = parseHex(b);
+  const k = Math.max(0, Math.min(1, t));
+  return toHex(r1 + (r2 - r1) * k, g1 + (g2 - g1) * k, b1 + (b2 - b1) * k);
+}
+
 export type GradientStops = Array<string | { offset: number; color: string }>;
 
 /** Linear gradient (vertical by default). Stops: ['#000', '#123'] or [{ offset: 0, color }, …]. */

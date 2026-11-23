@@ -127,14 +127,27 @@ Audio unlocks on the first tap/key; Sound/Music/mute are player settings (shell)
 ## 8. Art (`import * as art from '@/game/core/art'`, call in Boot `onPreload`)
 | Call | |
 |---|---|
-| `art.fromGraphics(this, 'ship', 64, 48, (g) => g.fillStyle(0x7cf).fillTriangle(0, 48, 32, 0, 64, 48))` | vector shapes |
-| `art.fromCanvas(this, 'orb', 32, 32, (ctx) => { /* Canvas 2D */ })` | gradients, text, paths |
-| `art.fromSVG(this, 'card-AS', svgString, 88, 124)` | SVG markup (only the SVG namespace URL allowed) |
-| `art.fromPixels(this, 'hero', ['..kk..', '.kssk.'], { k: '#111', s: '#fc9' }, 4)` | pixel art ('.' transparent) |
-| `art.spritesheetFromPixels(this, 'hero-run', [frameA, frameB], palette, 4)` | frames 0..n-1 → `anims.generateFrameNumbers` |
+| `art.fromCanvas(this, 'barrel', 56, 64, (ctx) => { /* Canvas 2D: paths, arcs, gradients */ })` | **default for objects**: shaded vector art |
+| `art.spritesheetFromCanvas(this, 'rider', 96, 96, 4, (ctx, i) => { /* draw frame i */ })` | **default for animated characters and vehicles**: frames 0..n-1 → `anims.generateFrameNumbers` |
+| `art.fromSVG(this, 'card-AS', svgString, 88, 124)` | SVG markup, `<linearGradient>` etc. (only the SVG namespace URL allowed) |
+| `art.fromGraphics(this, 'ship', 64, 48, (g) => g.fillStyle(0x7cf).fillTriangle(0, 48, 32, 0, 64, 48))` | flat shapes (no gradients) |
 | `art.gradientTexture(this, 'sky', this.W, this.H, ['#123', '#456'])` · `art.starfield(this, 'stars', w, h, 200, this.rng)` | backgrounds |
+| `art.tone('#c86b2a', 0.3)` lighter · `art.tone(c, -0.4)` darker · `art.mix(c, sky, 0.55)` | colour maths for shading and atmospheric depth |
+| `art.fromPixels(this, 'hero', ['..kk..', '.kssk.'], { k: '#111', s: '#fc9' }, 4)` · `art.spritesheetFromPixels(this, 'hero-run', [frameA, frameB], palette, 4)` | pixel art (one char = one pixel): **only when the request asks for pixel/retro art** |
 No image/audio/font files, no `http(s)://` (R1).
 Art functions that need randomness take the scene's seeded generator as a parameter: `export function makeTextures(scene: Phaser.Scene, rng: Rng)` with `import type { Rng } from '@/game/core/rng'` (also exported from `@/game/core/types`), called from Boot as `makeTextures(this, this.rng)`. Never declare your own Rng type.
+
+### 8b. Art quality bar (a looks review checks gameplay screenshots against this)
+Art is drawn by code and nobody touches it up afterwards: draw it like an illustrator, never as placeholders.
+- **Style.** Clean, shaded vector art by default (`fromCanvas` / `spritesheetFromCanvas` / `fromSVG`) with `pixelArt: false` and font `sans` or `rounded`. Pixel art (`fromPixels`, `pixelArt: true`, font `pixel`) only when the request asks for pixel, retro or 8-bit art: a character typed as a small pixel grid reads as a blob.
+- **Light.** One light direction for the whole game (for example the sun at the top-left). Every solid object gets a gradient fill (lighter toward the light), a darker rim or outline on the shadow side (`art.tone(base, -0.45)`), one highlight (a thin light stroke or spot), and a soft contact shadow where it touches the ground (a dark ellipse at about 25% alpha).
+- **Shape.** Build each object from parts so it reads at a glance: a bike is two spoked wheels with thick tyres, frame tubes, a fork, handlebars and a seat, with a rider (helmet, torso, arms, legs); a barrel is staves, metal hoops and a lit side; a character has a head, body and limbs with clear silhouettes. Use round joins (`ctx.lineJoin = 'round'`), closed paths and no stray single pixels.
+- **Size.** The player must be easy to find: at least 1/8 of the screen's short side (90 logical px) in runners, vehicle and single-hero games, at least 1/14 (52 px) in platformers and games with many actors; hazards and pickups at least 40 px. Physics bodies may be smaller than the art (`setSize`, `setCircle`, body options).
+- **Depth.** World games (action, physics) draw at least 3 layers behind the playfield: a sky gradient (with sun, moon or clouds), a far silhouette layer mixed toward the sky colour (`art.mix(color, sky, 0.5)`), and a mid layer, each scrolling at its own speed (parallax). Board, card and story games get a lit backdrop (gradient, vignette, felt or paper texture), never one flat colour.
+- **Ground.** Terrain has a lit top edge (grass, sand or rock lip), a body with strata, stones or texture, and a darker base. Never a flat strip of one colour.
+- **Colour.** One palette of 5–8 base hues plus their tones. The player contrasts with what is behind it in brightness; hazards use a warning colour that nothing harmless uses.
+- **Composition.** The playfield fills the screen: ground in the lower third, a side-scroller's player in the left third, no large empty band. A camera may zoom (`this.cameras.main.setZoom`) to frame the action; draw textures at the size they are shown, so zoomed art stays sharp.
+- **Motion.** Wheels spin, characters have 2–4 frame cycles, and dust, sparks or debris particles mark landings, hits and speed.
 
 ## 9. Tuning — every gameplay number in `data/tuning.ts`
 `src/game/data/tuning.ts` exports **exactly one** const object; scenes and entities read from it:

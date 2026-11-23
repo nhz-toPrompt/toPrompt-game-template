@@ -7,6 +7,8 @@ import { z } from 'zod/v4';
 export const STYLES = ['action', 'physics', 'grid', 'pointer', 'story'] as const;
 export const ADDONS = ['leaderboard', 'daily', 'cloudSave', 'accounts'] as const;
 export const ACTIONS = ['left', 'right', 'up', 'down', 'action1', 'action2', 'pause'] as const;
+export const ART_METHODS = ['fromCanvas', 'spritesheetFromCanvas', 'fromSVG', 'fromGraphics', 'gradientTexture', 'starfield', 'fromPixels', 'spritesheetFromPixels'] as const;
+export const ART_ROLES = ['player', 'enemy', 'hazard', 'pickup', 'terrain', 'background', 'prop', 'effect', 'ui'] as const;
 
 // ── ① Triage ─────────────────────────────────────────────────────────────────
 export const TriageQuestion = z.object({
@@ -81,8 +83,19 @@ export const GamePlan = z.object({
     difficulty: z.string(),
     feel: z.array(z.object({ moment: z.string(), fx: z.string(), sound: z.string() })),
     art: z.object({
-      style: z.string(),
-      sprites: z.array(z.object({ key: z.string(), method: z.enum(['fromGraphics', 'fromSVG', 'fromPixels', 'spritesheetFromPixels', 'fromCanvas', 'gradientTexture', 'starfield']), description: z.string() })),
+      style: z.string().describe('one sentence: the look and mood, e.g. "Sunny desert canyon, shaded vector art, warm sand against a teal sky"'),
+      palette: z.array(Hex).min(4).max(10).describe('the base colours; shades come from art.tone / art.mix'),
+      light: z.string().describe('where the light comes from and how solid objects are shaded (gradient, rim, highlight, contact shadow)'),
+      layers: z.array(z.string()).describe('back to front, what is drawn behind and around the playfield and its parallax scroll factor, e.g. "sky gradient with sun (0)", "far mesas mixed toward the sky (0.2)"'),
+      sprites: z.array(z.object({
+        key: z.string(),
+        role: z.enum(ART_ROLES),
+        method: z.enum(ART_METHODS),
+        w: z.number().positive().describe('displayed width in logical px'),
+        h: z.number().positive().describe('displayed height in logical px'),
+        frames: z.number().int().min(1).optional().describe('animation frames (spritesheet methods)'),
+        description: z.string().describe('the parts it is drawn from, their colours and shading'),
+      })),
     }),
   }),
   scenes: z.array(z.object({ key: z.string(), file: z.string(), role: z.string() })).min(2),

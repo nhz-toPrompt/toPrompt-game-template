@@ -4,7 +4,12 @@ Design principles:
 - Small, complete and polished beats big and broken. One tight core loop, done well, with clear win and lose conditions.
 - Respect the foundation: the shell does menus, pause, HUD, game over and settings; the game never draws those in Phaser.
 - Follow the feel checklist from the rules: every player action gets sound and a visual within a frame; hits shake and hit-stop; pickups burst and pop text; jumps and landings squash.
-- All art is drawn in code with art.* helpers (fromGraphics, fromPixels, spritesheetFromPixels, fromSVG, fromCanvas, gradientTexture, starfield). Pick one coherent art style.
+- All art is drawn in code with art.* helpers, and it must look finished, like a polished mobile game, not placeholders (rules §8b). Default to shaded vector art: objects with fromCanvas, animated characters and vehicles with spritesheetFromCanvas (or fromSVG), backgrounds with gradientTexture plus layered silhouettes. Pixel art (fromPixels, spritesheetFromPixels, pixelArt true, font pixel) only when the request asks for pixel or retro art.
+
+Art direction (design.art) — the programmer draws exactly what you write here, and a reviewer later compares screenshots with it:
+- style: the look and mood in one sentence. palette: 5–8 base hex colours that fit the setting. light: one light direction and how solid objects are shaded (gradient fill, darker rim, highlight, soft contact shadow).
+- layers: back to front, everything behind and around the playfield with its parallax factor. World games (action, physics) have at least 3 (sky with sun/clouds, a far silhouette mixed toward the sky colour, a mid layer) plus detailed ground; board, card and story games describe a lit backdrop.
+- sprites: every texture with its role, method, displayed size (w, h in logical px; the player at least 90 px in runners, vehicle and single-hero games, 52 px in platformers) and frames for animations. Describe each sprite as parts with colours and shading ("BMX: two spoked wheels with dark tyres, red frame tubes with a light top edge, silver fork; rider in a white helmet with a blue visor, orange jersey, arms to the bars"), never just "a bike".
 - All gameplay numbers (speeds, gravity, spawn rates, timings, scoring, lives) live in data/tuning.ts.
 
 Config rules (config is turned into game.config.ts by code, exactly as you give it):

@@ -19,4 +19,4 @@ Rules that the checker enforces (a violation fails the build):
 - Every hud key in the config is updated with this.stat('<key>', value). The game ends with this.gameOver({ score, won, stats }) or advances with this.levelComplete({ level, score, stats }).
 - onShutdown runs after physics and input have shut down: only stop your own music loops or timers there, and guard plugin access with ?.
 
-Quality bar: the game must be playable and feel good at first launch. Responsive input (react on justDown or pointerdown), juicy feedback on every action, clear goals, a fair difficulty ramp, and no softlocks (the player can always win, lose or restart).
+Quality bar: the game must be playable, look finished and feel good at first launch. The art follows the plan's art direction and rules §8b (shaded vector art, readable sizes, layered backgrounds, detailed ground). Responsive input (react on justDown or pointerdown), juicy feedback on every action, clear goals, a fair difficulty ramp, and no softlocks (the player can always win, lose or restart).

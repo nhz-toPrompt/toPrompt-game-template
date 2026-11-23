@@ -22,7 +22,7 @@
     "src/game/core/BaseScene.ts": "c2f8cf900e5ea7e449b25854f34776dd0ccf814ad564374c131cd70b5856b751",
     "src/game/core/EventBus.ts": "0e0f6d8a4f8d5c5911de612de1a7aa202579b46d799903e4362da3728bf2c4f7",
     "src/game/core/GameCanvas.tsx": "dbe41716b5851e47ffcf10de977745d4c8004126fffdb8a5149b9197ee2ad7df",
-    "src/game/core/art.ts": "02b415fc5bea0e6f8868e8cc9a921c72f980099db53c8598921c4da4931e192b",
+    "src/game/core/art.ts": "3cd9c6e161c450fcd8ba352fccb66cf3db052e10fd108b8c1d623377e0d2576e",
     "src/game/core/camera.ts": "c738d76f73de1b3ce567f271c06d8b1821c5e010889237cfbe327a4ace56f8b4",
     "src/game/core/configSchema.ts": "d2120b4bdd609ef4a15ca025ea08a38aed1cfe25e83692efc0a6eb76f999005c",
     "src/game/core/controls.ts": "3b61fb79e1e1abf710fc3c4284a39b5b2028d4e2e61f75c8cf62f8f6f2bb4fcf",
