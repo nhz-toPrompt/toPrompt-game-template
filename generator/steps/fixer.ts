@@ -104,6 +104,7 @@ export async function step(input: FixInput, ctx: RunContext): Promise<FixOutput>
     `\n${fileBlocks}`,
   ].join('\n');
   const p = loadPrompt('fix', { task });
+  let lastReport = 0;
   const out = await callStructured(ctx, {
     step: label,
     role: model,
@@ -111,6 +112,9 @@ export async function step(input: FixInput, ctx: RunContext): Promise<FixOutput>
     user: p.user,
     tool: { name: 'write_files', description: 'Write the complete fixed files (paths relative to src/game/).', schema: WriteFiles },
     maxTokens: model === 'haiku' ? 32000 : 64000,
+    onProgress: (chars) => {
+      if (chars - lastReport >= 4000) { lastReport = chars; ctx.emit('nodeProgress', { step: 'fixer', status: 'streaming', kind: input.kind, round: input.round, chars }); }
+    },
     validate: (w) => {
       const bad = w.files.filter((f) => !allowed.has(f.path));
       return bad.length ? `You may only write: ${[...allowed].join(', ')}. Not allowed: ${bad.map((f) => f.path).join(', ')}.` : null;
