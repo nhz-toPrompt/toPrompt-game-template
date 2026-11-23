@@ -142,8 +142,19 @@ export const TUNING = { gravity: 1300, player: { speed: 300, jumpVelocity: 640 }
 ```
 Speeds, gravity, spawn rates, timings (cooldowns, tween/effect durations), scoring, lives → TUNING. `check:game` errors if the file is missing or not a single exported object, or if no scene/entity imports it, and **warns** on numeric literals assigned to speed/gravity/spawn/delay/duration/score-like names or passed to `setVelocity*`, `setGravity*`, `setAcceleration*`, `setDrag*`, `setBounce*`, `delayedCall`. Layout pixels and colours may stay inline.
 
-## 9b. Level solutions — `data/solutions.ts` (required when `levels > 1`, R14)
-A playtest robot replays a scripted solution for every level through the real input path; a level that can't be replayed to its end fails the build. check:game (R14) imports the file first and rejects missing, empty or malformed solutions.
+## 9b. Proof of play — `data/solutions.ts` (every game; R14, R15)
+A playtest robot replays scripts from this file through the real input path. Running, rendering and 60 fps are not enough: the build passes only when the robot proves the game works. check:game (R14, R15) imports the file first and rejects missing, empty or malformed scripts.
+- **Levels (R14):** a multi-level game has a solution for every level (`solutions[n]`); a winnable single-level game (a story, a puzzle) has `solutions[1]`.
+- **Endless games (R15)** — one level, no `solutions[1]` — prove their core loop instead:
+  ```ts
+  import type { DemoSpec, LoseSpec } from '@/game/core/types';
+  export const solutions = {};
+  export const demo: DemoSpec = { steps: [/* play the core mechanic */], stat: 'score', min: 1 }; // the HUD stat must reach min
+  export const lose: LoseSpec = { steps: [] };   // idling (or bad play) must end in a LOST gameOver within 45 s (withinMs ≤ 90 000)
+  ```
+  The demo passes when `this.stat(stat, value)` reports value ≥ min before any game over. An endless game with no lives display that truly cannot be lost (idle, sandbox) exports `lose = null`.
+- **Games whose HUD shows lives (R15)** — a `hearts` item, or a key/label like lives, hearts, shields, health, hp — also export a non-null `lose`: they must be losable.
+- Threats must actually reach the player: if hazards drift toward the player, keep them moving (a velocity set once at spawn dies out under air friction), and let exactly one place decide a hit.
 ```ts
 import type { SolutionStep } from '@/game/core/types';
 export const solutions: Record<number, SolutionStep[]> = { 1: [/* steps */], 2: [/* … */] };
@@ -182,7 +193,7 @@ Use the BaseScene helpers (`stat`, `gameOver`, `levelComplete`, `dialog`, `liste
 7. Something calls `gameOver`/`levelComplete`; every `hud` key gets a `this.stat('<key>', …)`. (R8)
 8. Config validates (R9); locked files untouched (R10); tuning file (R11); pointers via worldX/worldY (R12);
    sizes via `this.W / this.H`, never camera/scale/config/canvas/renderer sizes (R13); every level of a multi-level game has
-   a replayable solution in `data/solutions.ts` (R14).
+   a replayable solution in `data/solutions.ts` (R14); endless games ship `demo` + `lose`, games showing lives ship `lose` (R15).
 
 ## 12. Performance rules
 - Create everything in `onCreate`; **pool** bullets/enemies/particles (`group.get()`, `disableBody(true, true)`), never destroy/create per frame.
@@ -227,6 +238,6 @@ intended foundation edits) · `pnpm dev:resilient` · `pnpm typecheck` · `pnpm 
 - `startGame` refuses to run on any Phaser other than 3.90.0: `core/camera.ts` (camera/CameraManager/Tileset patches)
   ports 3.90 internals. After an upgrade: update the patches, run `pnpm test:camera`, then bump the pinned version.
 - Turbopack's persistent dev cache is opt-in (`TP_TURBO_DEV_CACHE=1`); `pnpm dev:resilient` restarts after its panic.
-- Replay/solutions (dev and test builds only, `process.env.NODE_ENV !== 'production'`): `core/replay.ts` adds `__GAME_DEBUG__.startLevel(n)`, `replay(n, steps)`, `inspect()` (scene status/flags for failure reports), and the bot helpers `input(action, down)`, `pointer(kind, x, y)`, `scene()`. `start-level` is a new shell→game event; the shell closes a dialog answered outside its overlay. `SolutionStep` lives in `core/types.ts` (not in the editable `solutions.ts`) so there is one definition. Example solutions: computed at import by `core/solver.ts` `solveBfs` over the game's own Board rules (grid-puzzle), a seeded deal solved by DFS (card-golf), story choices, and bot recordings verified by open-loop replays (platformer, physics-stack). Failed replays return a per-input state trace (HUD stats + sprites by texture, or a scene's own `debugState()`) for fix reports. check:game R14 imports solutions.ts in a child process (`scripts/load-solutions.ts`, 60 s limit) — added after generated ice-puzzle solutions worked out by hand failed every replay.
+- Replay/solutions (dev and test builds only, `process.env.NODE_ENV !== 'production'`): `core/replay.ts` adds `__GAME_DEBUG__.startLevel(n)`, `replay(n, steps)`, `inspect()` (scene status/flags for failure reports), and the bot helpers `input(action, down)`, `pointer(kind, x, y)`, `scene()`. `start-level` is a new shell→game event; the shell closes a dialog answered outside its overlay. `SolutionStep` lives in `core/types.ts` (not in the editable `solutions.ts`) so there is one definition. Example solutions: computed at import by `core/solver.ts` `solveBfs` over the game's own Board rules (grid-puzzle), a seeded deal solved by DFS (card-golf), story choices, and bot recordings verified by open-loop replays (platformer, physics-stack). Failed replays return a per-input state trace (HUD stats + sprites by texture, or a scene's own `debugState()`) for fix reports. check:game R14 imports solutions.ts in a child process (`scripts/load-solutions.ts`, 60 s limit) — added after generated ice-puzzle solutions worked out by hand failed every replay. R15 + `replay(…, { until: { stat, min } | 'lose' })` — added after a generated endless game passed the smoke test (it ran at 60 fps) while its planets stalled before the capture ring: nothing could be captured, scored or lost. Its demo now fails with "score stayed at 0" and its lose script with "the game could not be lost".
 - **Bug found by the replay work:** `startFresh` stopped running scenes via each scene's `ScenePlugin.stop()`, which Phaser queues until the next step — it then shut down the scene just started, so **Pause → Restart and Play again left a dead, empty scene** while the shell said "playing". Now stops through the SceneManager. The smoke "restart works" check now also requires a running scene (`inspect()`).
 - Platformer: stacked tile rows are merged into one collider (a wall-hugging player snagged on the seam between rows), and level 2 lost three floating platforms that sat directly over pit take-offs (jumping the pit from the ground hit their underside); their coins became arcs over the pits.

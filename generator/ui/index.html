@@ -356,7 +356,8 @@ function renderResult() {
   if (!r) return show('#c-result', `<h3>Result</h3><div class="muted">loading report…</div>`);
   const good = r.status === 'playable' || r.status === 'compiles';
   const pt = r.playtest;
-  const ptLine = pt ? `smoke ${pt.smoke?.pass ? '<span class="ok">pass</span>' : '<span class="bad">FAIL</span>'} (${pt.smoke?.avgFps ?? '—'} fps)${pt.replay ? ` · replay ${pt.replay.pass ? '<span class="ok">pass</span>' : '<span class="bad">FAIL</span>'} ${pt.replay.levels.map((l) => `L${l.level}:${l.completed ? '✓' : '✗'}`).join(' ')}` : ''}` : '—';
+  const proofs = (rp) => [rp.levels.map((l) => `L${l.level}:${l.completed ? '✓' : '✗'}`).join(' '), rp.demo ? `demo:${rp.demo.completed ? '✓' : '✗'}` : '', rp.lose ? `lose:${rp.lose.completed ? '✓' : '✗'}` : rp.lose === null ? 'lose:n/a' : ''].filter(Boolean).join(' ');
+  const ptLine = pt ? `smoke ${pt.smoke?.pass ? '<span class="ok">pass</span>' : '<span class="bad">FAIL</span>'} (${pt.smoke?.avgFps ?? '—'} fps)${pt.replay ? ` · replay ${pt.replay.pass ? '<span class="ok">pass</span>' : '<span class="bad">FAIL</span>'} ${proofs(pt.replay)}` : ''}` : '—';
   setTimeout(() => { const b = $('#b-force'); if (b) b.onclick = () => buildAnyway(r.prompt); });
   show('#c-result', `<h3>Result <span class="chip ${r.status}">${esc(r.status)}</span></h3>
     ${r.failure ? `<div class="failbox">${r.failedStep ? `<b>Failed at ${esc(r.failedStep)}:</b> ` : ''}${esc(r.failure)}</div>` : ''}
@@ -461,10 +462,14 @@ function renderPlaytest() {
     if (sm?.failedChecks?.length) html += `<ul class="tight">${sm.failedChecks.map((c) => `<li class="bad">${esc(CHECK_MEANING[c] ?? c)}</li>`).join('')}</ul>`;
     if (sm?.errors?.length) html += sm.errors.map((e) => `<div class="errline">${esc(e)}</div>`).join('');
     if (p.replay) {
-      html += `<div style="margin-top:4px">level replays: ${p.replay.levels.map((l) => `<span class="${l.completed ? 'ok' : 'bad'}">L${l.level} ${l.completed ? '✓' : '✗'}</span>`).join(' · ') || '—'}</div>`;
+      if (p.replay.levels.length) html += `<div style="margin-top:4px">level replays: ${p.replay.levels.map((l) => `<span class="${l.completed ? 'ok' : 'bad'}">L${l.level} ${l.completed ? '✓' : '✗'}</span>`).join(' · ')}</div>`;
       for (const l of p.replay.levels.filter((x) => !x.completed)) html += `<div class="errline">L${l.level}: ${esc(l.reasons.join(' | '))}</div>`;
       for (const e of p.replay.errors ?? []) html += `<div class="errline">${esc(e)}</div>`;
-    } else html += '<div class="small muted">no level replays (no solutions needed)</div>';
+    }
+    if (p.replay?.demo) html += `<div style="margin-top:4px">demo (${esc(p.replay.demo.stat)} ≥ ${p.replay.demo.min}): ${p.replay.demo.completed ? '<span class="ok">✓ the core mechanic works</span>' : `<span class="bad">✗ ${esc(p.replay.demo.reasons[p.replay.demo.reasons.length - 1] ?? '')}</span>`}</div>`;
+    if (p.replay?.lose) html += `<div style="margin-top:4px">lose: ${p.replay.lose.completed ? '<span class="ok">✓ the game can be lost</span>' : `<span class="bad">✗ ${esc(p.replay.lose.reasons[p.replay.lose.reasons.length - 1] ?? '')}</span>`}</div>`;
+    if (p.replay?.lose === null) html += '<div style="margin-top:4px" class="warnc">lose: declared “cannot be lost” (idle/sandbox game)</div>';
+    if (!p.replay) html += '<div class="small muted">no replays (no data/solutions.ts)</div>';
     html += '</div>';
   }
   show('#c-playtest', html);

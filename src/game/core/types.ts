@@ -61,3 +61,13 @@ export type SolutionStep =
   | { at: number; action: Action; down: boolean }
   | { at: number; pointer: { x: number; y: number; kind: 'down' | 'move' | 'up' } }
   | { at: number; choice: string };
+
+/** data/solutions.ts `demo` (endless games, R15): steps that raise a numeric HUD stat to at least `min` through real input. */
+export interface DemoSpec { steps: SolutionStep[]; stat: string; min: number }
+
+/**
+ * data/solutions.ts `lose` (R15): steps (often none: idling) after which the game ends in a LOST game over within
+ * `withinMs` (default 45 000, at most 90 000) of the last step. Required for games that show lives and for endless games;
+ * an endless game without lives that truly cannot be lost (idle, sandbox) exports `lose = null`.
+ */
+export interface LoseSpec { steps: SolutionStep[]; withinMs?: number }

@@ -62,7 +62,7 @@ export function validatePlan(g: GamePlan, t: TriageResult): string | null {
   // Same rule as check:game R14: solutions are required for multi-level games; a single-level game decides
   // (a winnable story or puzzle: yes; an endless score chase: no).
   if (c.levels > 1 && !g.solutionsRequired) errs.push(`solutionsRequired must be true: config.levels is ${c.levels}.`);
-  if (g.solutionsRequired && !paths.includes('data/solutions.ts')) errs.push('files must include data/solutions.ts when solutionsRequired.');
+  if (!paths.includes('data/solutions.ts')) errs.push('files must include data/solutions.ts (every game proves it works: level solutions, or demo + lose for an endless game).');
   if (c.levels > 1 && g.design.content.levels.length !== c.levels) errs.push(`config.levels is ${c.levels} but design.content.levels has ${g.design.content.levels.length} entries.`);
   const keys = c.hud.map((h) => h.key);
   if (new Set(keys).size !== keys.length) errs.push('hud keys must be unique.');

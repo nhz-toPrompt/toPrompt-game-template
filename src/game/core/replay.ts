@@ -5,8 +5,10 @@
  *  - action  → EventBus 'touch-input' (the exact path the on-screen touch controls use)
  *  - pointer → a real mouse event on the canvas at the screen position of the logical WORLD point
  *  - choice  → 'dialog-choice' for the next open dialog ('' = continue a dialog without choices)
- * Resolves { completed, ms, reason } on that level's levelComplete / a winning gameOver (completed), a losing
- * gameOver, or a timeout. A failed replay also returns a trace: the game state before each new input and at the
+ * Resolves { completed, ms, reason }. What counts as completed depends on `until`:
+ *  - 'level' (default): that level's levelComplete or a winning gameOver (a losing gameOver fails)
+ *  - { stat, min }: the numeric HUD stat reaches min (a game over first fails) — the demo of an endless game
+ *  - 'lose': a LOST gameOver (a won one fails) — proves the game can be lost A failed replay also returns a trace: the game state before each new input and at the
  * end (HUD stats + the visible sprites by texture with world positions, or the scene's own debugState() if it
  * has one), so a fixer can see where the game diverged from the solution.
  */
@@ -19,6 +21,8 @@ export interface ReplayOptions {
   seed?: string;
   /** Game-time limit. Default: last step + 15 s. */
   timeoutMs?: number;
+  /** What completes the replay (see the file header). Default 'level'. */
+  until?: 'level' | 'lose' | { stat: string; min: number };
 }
 export interface TraceEntry {
   /** Inputs fed so far (the last few), e.g. "up, up, left". */
@@ -138,11 +142,20 @@ export function createReplayApi(game: Phaser.Game): ReplayApi {
       };
       running = () => finish(false, 'replaced by another replay');
 
-      offs.push(EventBus.on('stat', ({ key, value }) => { stats[key] = value; }));
+      const until = opts.until ?? 'level';
+      offs.push(EventBus.on('stat', ({ key, value }) => {
+        stats[key] = value;
+        if (started && typeof until === 'object' && key === until.stat && Number(value) >= until.min) finish(true, `${key} reached ${value}`);
+      }));
       offs.push(EventBus.on('dialog', (d) => { pendingDialog = d.id; }));
       offs.push(EventBus.on('dialog-choice', ({ id }) => { if (id === pendingDialog) pendingDialog = null; }));
-      offs.push(EventBus.on('level-complete', (p) => { if (started && p.level === n) finish(true, 'level-complete'); }));
-      offs.push(EventBus.on('game-over', (p) => { if (started) finish(p.won, p.won ? 'game-over (won)' : 'game-over (lost)'); }));
+      offs.push(EventBus.on('level-complete', (p) => { if (started && until === 'level' && p.level === n) finish(true, 'level-complete'); }));
+      offs.push(EventBus.on('game-over', (p) => {
+        if (!started) return;
+        if (until === 'level') finish(p.won, p.won ? 'game-over (won)' : 'game-over (lost)');
+        else if (until === 'lose') finish(!p.won, p.won ? 'game-over (won) — expected a loss' : 'game-over (lost)');
+        else finish(false, `game over before ${until.stat} reached ${until.min} (it was ${stats[until.stat] ?? 'never updated'})`);
+      }));
 
       function tick(_time: number, delta: number) {
         if (!started) return;
@@ -165,7 +178,12 @@ export function createReplayApi(game: Phaser.Game): ReplayApi {
           }
           next++;
         }
-        if (elapsed > limit) finish(false, `timeout after ${Math.round(elapsed)} ms game time (${next}/${ordered.length} steps fed)`);
+        if (elapsed > limit) {
+          const fed = `${next}/${ordered.length} steps fed`;
+          if (until === 'lose') finish(false, `no game over within ${Math.round(elapsed)} ms game time (${fed}): the game could not be lost`);
+          else if (typeof until === 'object') finish(false, `timeout after ${Math.round(elapsed)} ms game time (${fed}): ${until.stat} stayed at ${stats[until.stat] ?? 'never updated'}, needed ≥ ${until.min}`);
+          else finish(false, `timeout after ${Math.round(elapsed)} ms game time (${fed})`);
+        }
         else if (performance.now() - wallStart > limit * WALL_LIMIT_FACTOR) finish(false, 'wall-clock timeout (game clock stalled?)');
       }
       game.events.on(Phaser.Core.Events.PRE_STEP, tick);

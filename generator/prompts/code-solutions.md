@@ -1,6 +1,14 @@
-Last task of the code: the level solutions.
+Last task of the code: the proof-of-play scripts.
 
-Write data/solutions.ts now: a solution for every level from 1 to config.levels, which a playtest robot replays through the real game. It must actually beat each level. Every other file of the game is already written and shown in the task (in full, except art/).
+Write data/solutions.ts now. A playtest robot replays it through the real game, and the build passes only when it proves the game works (rules §9b). Every other file of the game is already written and shown in the task (in full, except art/).
+
+What to export:
+- Games with levels (config.levels > 1), and a winnable single level (a story, a puzzle): `solutions` with a solution for every level from 1 to config.levels. It must actually beat each level.
+- Endless games (one level that is never won, score chase): `export const solutions = {};` plus
+  `export const demo: DemoSpec = { steps, stat: 'score', min }` — play the core mechanic for 10–30 s so the HUD stat (a numeric hud key, usually score) reaches min (use a small min that normal play reaches quickly, e.g. 1), and
+  `export const lose: LoseSpec = { steps: [] }` — usually idling is enough: the threats must end the game with a LOST gameOver within 45 s (withinMs, at most 90 000). If idling cannot lose, script bad play that does. Only an endless game with no lives display that truly cannot be lost (idle, sandbox) may export `lose = null`.
+- Any game whose HUD shows lives (hearts, shields, health…) also exports a non-null `lose`.
+- Import the types: `import type { DemoSpec, LoseSpec, SolutionStep } from '@/game/core/types';`. Read the scene code: script the inputs it really listens to (keys, pointer down/up at world positions, holds), with the timings it really uses.
 
 Shape: `import type { SolutionStep } from '@/game/core/types';` then `export const solutions: Record<number, SolutionStep[]> = { 1: [...], 2: [...], ... }` (the object may also be built with code). Optional: `export const replaySeed = '<text>'` chooses the seed this.rng uses during replays.
 

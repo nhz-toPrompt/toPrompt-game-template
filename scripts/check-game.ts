@@ -19,6 +19,9 @@
  *  R12 pointers are read with worldX/worldY, not x/y (canvas is rendered at renderScale)
  *  R14 multi-level games (levels > 1) have data/solutions.ts with a replayable solution for every level
  *      (imported in Node.js: every level present, non-empty, valid steps, presses released, no phaser)
+ *  R15 gameplay proofs in data/solutions.ts: an endless game (one level, no solutions[1]) exports `demo`
+ *      (steps that raise a numeric HUD stat) and `lose`; a game whose HUD shows lives exports a non-null `lose`
+ *      (steps that end in a lost game over). The playtest replays both.
  *  R13 no size/position APIs that return canvas px at renderScale 2 (measured with /dev-harness/camera):
  *      camera x/y/width/height/centerX/centerY, scale.width/height/gameSize/baseSize/displayScale,
  *      game.config.width/height, game.canvas.width/height, sys.canvas.*, renderer.width/height
@@ -285,7 +288,7 @@ async function checkRoot(root: string) {
 
   // R9: config validation (import it)
   const cfgFile = join(root, 'game.config.ts');
-  type Cfg = { startScene: string; hud: Array<{ key: string }>; levels: number };
+  type Cfg = { startScene: string; hud: Array<{ key: string; label?: string; format?: string }>; levels: number };
   let cfg = null as Cfg | null;
   if (!existsSync(cfgFile)) err('R9', cfgFile, 1, 'game.config.ts is missing');
   else {
@@ -313,25 +316,40 @@ async function checkRoot(root: string) {
     if (!sceneText.some(({ t }) => re.test(t))) err('R8', cfgFile, 1, `hud key "${h.key}" is never updated — call this.stat('${h.key}', value)`);
   }
 
-  // R14: level solutions (replayed by the playtest) for every level of a multi-level game. The file is really
-  // imported in Node.js (child process, 60 s limit), so computed solutions (core/solver) are checked too:
-  // a solver that finds no solution, a wrong shape or a missing level fails here instead of in the playtest.
-  if (cfg && cfg.levels > 1) {
+  // R14 + R15: data/solutions.ts — what the playtest replays to prove the game works. The file is really imported
+  // in Node.js (child process, 60 s limit), so computed solutions (core/solver) are checked too.
+  //  R14: a multi-level game has a solution for every level.
+  //  R15: an endless game (one level, no solutions[1]) has `demo` (raises a HUD stat: the core mechanic works) and
+  //       `lose` (ends in a lost game over); a game whose HUD shows lives has a non-null `lose` (it can be lost).
+  if (cfg) {
     const solFile = join(root, 'data', 'solutions.ts');
+    const multi = cfg.levels > 1;
+    const LIVES = /\b(lives?|hearts?|shields?|health|hp)\b/i;
+    const livesHud = cfg.hud.some((h) => h.format === 'hearts' || LIVES.test(h.key) || LIVES.test(h.label ?? ''));
+    const hudKeys = cfg.hud.map((h) => h.key);
     if (!existsSync(solFile)) {
-      err('R14', solFile, 1, `levels is ${cfg.levels}: data/solutions.ts must export \`solutions\` with an entry for every level (1..${cfg.levels})`);
+      if (multi) err('R14', solFile, 1, `levels is ${cfg.levels}: data/solutions.ts must export \`solutions\` with an entry for every level (1..${cfg.levels})`);
+      else err('R15', solFile, 1, `every game ships data/solutions.ts: a winnable single level exports solutions[1]; an endless game exports \`demo\` and \`lose\`${livesHud ? '; this game shows lives, so it also exports a non-null `lose`' : ''} (GAME_TEMPLATE_RULES.md §9b)`);
     } else {
       const chain = reachesPhaser(solFile);
       if (chain) err('R14', solFile, 1, `data/solutions.ts is imported in Node.js and must not import phaser (via ${chain.join(' → ')}); keep the rules it uses in plain TypeScript`);
       else {
-        const r = spawnSync(join(ROOT, 'node_modules', '.bin', 'tsx'), [join(ROOT, 'scripts', 'load-solutions.ts'), solFile, String(cfg.levels)], { cwd: ROOT, encoding: 'utf8', timeout: 60_000 });
+        const r = spawnSync(join(ROOT, 'node_modules', '.bin', 'tsx'), [join(ROOT, 'scripts', 'load-solutions.ts'), solFile, String(multi ? cfg.levels : 0)], { cwd: ROOT, encoding: 'utf8', timeout: 60_000 });
         const line = (r.stdout ?? '').trim().split('\n').filter((l) => l.startsWith('{')).pop();
         if (r.error || r.signal) err('R14', solFile, 1, `importing data/solutions.ts did not finish within 60 s (a search that never ends? use solveBfs from core/solver, which has a state limit)`);
         else if (!line) err('R14', solFile, 1, `importing data/solutions.ts failed: ${(r.stderr || r.stdout || '').trim().split('\n').slice(-3).join(' ').slice(0, 400)}`);
         else {
-          const res = JSON.parse(line) as { ok: boolean; error?: string; problems: string[] };
+          const res = JSON.parse(line) as { error?: string; problems: string[]; hasLevel1: boolean; demo: { present: boolean; stat?: string }; lose: { present: boolean; isNull: boolean } };
           if (res.error) err('R14', solFile, 1, res.error);
-          for (const pr of res.problems) err('R14', solFile, 1, pr);
+          else {
+            for (const pr of res.problems) err(/^(demo|lose)\b/.test(pr) ? 'R15' : 'R14', solFile, 1, pr);
+            const endless = !multi && !res.hasLevel1;
+            if (endless && !res.demo.present) err('R15', solFile, 1, 'endless game (one level, no solutions[1]): export const demo: DemoSpec = { steps, stat, min } — steps that raise a numeric HUD stat (usually score) to at least min through real input, proving the core mechanic works');
+            if (res.demo.present && res.demo.stat && !hudKeys.includes(res.demo.stat)) err('R15', solFile, 1, `demo.stat "${res.demo.stat}" is not a HUD key (have: ${hudKeys.join(', ')})`);
+            if (res.demo.present && hudKeys.includes('score') && res.demo.stat !== 'score') err('R15', solFile, 1, `demo.stat must be "score" (the HUD has a score; a stat that rises by itself would prove nothing)`);
+            if ((endless || livesHud) && !res.lose.present) err('R15', solFile, 1, `${livesHud ? 'the HUD shows lives' : 'endless game'}: export const lose: LoseSpec = { steps } — steps (idling is fine: steps: []) after which the game ends in a LOST game over, proving it can be lost`);
+            if (livesHud && res.lose.isNull) err('R15', solFile, 1, 'the HUD shows lives, so the game must be losable: `lose` cannot be null');
+          }
         }
       }
     }

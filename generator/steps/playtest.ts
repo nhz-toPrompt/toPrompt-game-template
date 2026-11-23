@@ -13,9 +13,14 @@ export interface SmokeSummary {
   pass: boolean; avgFps: number; p95Ms: number; over25: number; renderer: string | null;
   errors: string[]; failedChecks: string[];
 }
+export interface ProofSummary { completed: boolean; attempts: number; reasons: string[]; trace?: Array<{ after: string; t: number; state: unknown }>; stat?: string; min?: number }
 export interface ReplaySummary {
   pass: boolean;
   levels: Array<{ level: number; completed: boolean; attempts: number; reasons: string[]; trace?: Array<{ after: string; t: number; state: unknown }> }>;
+  /** R15: the endless game's demo raised its stat (core mechanic works). */
+  demo?: ProofSummary;
+  /** R15: the lose script ended in a lost game over; null = the game declared it cannot be lost. */
+  lose?: ProofSummary | null;
   errors: string[];
   debug?: unknown;
 }
@@ -74,7 +79,11 @@ async function runPlaytest(input: { plan: GamePlan; round: number }, ctx: RunCon
     ctx.emit('nodeProgress', {
       step: 'playtest', status: 'detail', round: input.round, passed,
       smoke: smoke && { pass: smoke.pass, avgFps: smoke.avgFps, p95Ms: smoke.p95Ms, over25: smoke.over25, failedChecks: smoke.failedChecks, errors: smoke.errors.slice(0, 5) },
-      replay: replay && { pass: replay.pass, levels: replay.levels.map((l) => ({ level: l.level, completed: l.completed, attempts: l.attempts, reasons: l.reasons })), errors: replay.errors.slice(0, 5) },
+      replay: replay && {
+        pass: replay.pass, levels: replay.levels.map((l) => ({ level: l.level, completed: l.completed, attempts: l.attempts, reasons: l.reasons })), errors: replay.errors.slice(0, 5),
+        demo: replay.demo && { completed: replay.demo.completed, attempts: replay.demo.attempts, reasons: replay.demo.reasons, stat: replay.demo.stat, min: replay.demo.min },
+        lose: replay.lose === null ? null : replay.lose && { completed: replay.lose.completed, attempts: replay.lose.attempts, reasons: replay.lose.reasons },
+      },
     });
     return { passed, smoke, replay, report, ms: Date.now() - t0 };
   } finally {
@@ -93,11 +102,15 @@ function readSmoke(file: string): SmokeSummary | null {
   };
 }
 
-function readReplay(file: string, required: boolean): ReplaySummary | null {
+export function readReplay(file: string, required: boolean): ReplaySummary | null {
   if (!existsSync(file)) return { pass: !required, levels: [], errors: ['replay produced no report'] };
-  const j = JSON.parse(readFileSync(file, 'utf8')) as { passed: boolean; levels: Array<{ level: number; completed: boolean; attempts: number; results: Array<{ reason: string; trace?: Array<{ after: string; t: number; state: unknown }> }>; debug?: unknown }>; errors: string[]; note?: string };
+  type RawProof = { completed: boolean; attempts: number; results: Array<{ reason: string; trace?: Array<{ after: string; t: number; state: unknown }> }>; debug?: unknown; stat?: string; min?: number };
+  const j = JSON.parse(readFileSync(file, 'utf8')) as { passed: boolean; levels: Array<{ level: number; completed: boolean; attempts: number; results: Array<{ reason: string; trace?: Array<{ after: string; t: number; state: unknown }> }>; debug?: unknown }>; errors: string[]; note?: string; demo?: RawProof; lose?: RawProof | null };
+  const proof = (p: RawProof): ProofSummary => ({ completed: p.completed, attempts: p.attempts, reasons: p.results.map((r) => r.reason), trace: p.completed ? undefined : p.results[p.results.length - 1]?.trace, stat: p.stat, min: p.min });
   return {
     pass: j.passed,
+    demo: j.demo ? proof(j.demo) : undefined,
+    lose: j.lose === null ? null : j.lose ? proof(j.lose) : undefined,
     levels: j.levels.map((l) => ({ level: l.level, completed: l.completed, attempts: l.attempts, reasons: l.results.map((r) => r.reason), trace: l.completed ? undefined : l.results[l.results.length - 1]?.trace })),
     errors: j.errors.concat(j.note ? [j.note] : []),
     debug: j.levels.filter((l) => !l.completed).map((l) => ({ level: l.level, debug: l.debug })),
@@ -116,7 +129,7 @@ const CHECK_MEANING: Record<string, string> = {
   completed: 'the smoke run crashed',
 };
 
-function buildReport(smoke: SmokeSummary | null, replay: ReplaySummary | null, devLog: string): string {
+export function buildReport(smoke: SmokeSummary | null, replay: ReplaySummary | null, devLog: string): string {
   const out: string[] = [];
   if (!smoke) out.push('- The smoke test produced no report (it crashed).');
   else if (!smoke.pass) {
@@ -126,11 +139,18 @@ function buildReport(smoke: SmokeSummary | null, replay: ReplaySummary | null, d
   }
   if (replay && !replay.pass) {
     for (const l of replay.levels.filter((x) => !x.completed)) out.push(`- replay level ${l.level}: not completed after ${l.attempts} attempt(s): ${l.reasons.join(' | ')}`);
+    if (replay.demo && !replay.demo.completed) out.push(`- demo FAILED (the core mechanic does not work through real input): data/solutions.ts demo should raise ${replay.demo.stat} to ≥ ${replay.demo.min}, but after ${replay.demo.attempts} attempt(s): ${replay.demo.reasons[replay.demo.reasons.length - 1]}`);
+    if (replay.lose && !replay.lose.completed) out.push(`- lose FAILED (the game cannot be lost): data/solutions.ts lose should end in a lost game over, but after ${replay.lose.attempts} attempt(s): ${replay.lose.reasons[replay.lose.reasons.length - 1]}`);
     for (const e of replay.errors.slice(0, 6)) out.push(`- replay error: ${e.slice(0, 600)}`);
-    if (replay.debug) out.push(`- game state when the replay failed: ${JSON.stringify(replay.debug).slice(0, 1500)}`);
+    if (Array.isArray(replay.debug) && replay.debug.length) out.push(`- game state when the replay failed: ${JSON.stringify(replay.debug).slice(0, 1500)}`);
     // Per-input traces of the first failed levels: where the game diverged from what the solution expects.
-    for (const l of replay.levels.filter((x) => !x.completed && x.trace?.length).slice(0, 3)) {
-      const lines = [`- replay trace, level ${l.level} (game state before each new input and at the end; sprites = texture → world x,y; ×N = count only):`];
+    const traced = [
+      ...replay.levels.filter((x) => !x.completed && x.trace?.length).map((l) => ({ name: `level ${l.level}`, trace: l.trace! })),
+      ...(replay.demo && !replay.demo.completed && replay.demo.trace?.length ? [{ name: 'demo', trace: replay.demo.trace }] : []),
+      ...(replay.lose && !replay.lose.completed && replay.lose.trace?.length ? [{ name: 'lose', trace: replay.lose.trace }] : []),
+    ];
+    for (const l of traced.slice(0, 3)) {
+      const lines = [`- replay trace, ${l.name} (game state before each new input and at the end; sprites = texture → world x,y; ×N = count only):`];
       let size = 0;
       for (const e of l.trace!) {
         const line = `    after [${e.after}] @${e.t}ms: ${JSON.stringify(e.state).slice(0, 500)}`;

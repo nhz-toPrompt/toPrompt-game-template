@@ -120,12 +120,23 @@ Append to `testset/prompts.json`: `{ "id", "style", "prompt", "answers"?, "notes
 Triage-only cases add `"triageOnly": true` and `"expect": { "supported"?, "clarity"?, "offerMatches"? }`.
 Never edit a prompt to make it pass, special-case an id, or weaken a check, smoke bar or the replay rule.
 
-## Level solutions
+## Proof of play (what "playable" means)
 
-Games with levels must ship `src/game/data/solutions.ts` (rule R14; format in GAME_TEMPLATE_RULES.md §9b). It is written in
-the last code call, when the rules, levels and scenes exist. Turn-based puzzles compute it with `core/solver` (`solveBfs`
-over the game's own rules class) instead of hand-worked moves. check:game imports the file in Node.js (R14), so an
-unsolvable level or a malformed solution fails at ⑤, not in the playtest. The playtest replays every level through
-`__GAME_DEBUG__.replay` on the game clock; physics games get 3 attempts, others 1. A failed replay returns a per-input trace
-(HUD stats + sprite positions) for the fixer.
-`pnpm replay` runs the same check by hand on any app.
+`playable` = the smoke test passed **and** the robot proved the game works by replaying `src/game/data/solutions.ts`
+through the real input path on the game clock (rules §9b; check:game R14/R15 reject a missing or malformed file first):
+
+| Game | Must export | Proves |
+|---|---|---|
+| levels > 1, or a winnable single level | `solutions[n]` for every level | every level can be beaten |
+| endless (one level, no `solutions[1]`) | `demo = { steps, stat: 'score', min }` and `lose = { steps }` | the core mechanic raises the score; the game can be lost |
+| HUD shows lives (hearts, shields, health…) | a non-null `lose` | the game can be lost |
+
+An endless game without a lives display that truly cannot be lost (idle, sandbox) may export `lose = null`; the report
+shows it as "declared cannot be lost". Running, rendering and 60 fps alone never make a run playable (an endless game
+whose planets stalled before the capture ring passed the old smoke-only check; its demo now fails with "score stayed at
+0" and its lose script with "the game could not be lost").
+
+Solutions are written in the last code call, when the rules, levels and scenes exist. Turn-based puzzles compute them
+with `core/solver` (`solveBfs` over the game's own rules class). The playtest replays every level, the demo and the
+lose script; physics games get 3 attempts, others 1. A failed replay returns a per-input trace (HUD stats + sprite
+positions) for the fixer. `pnpm replay` runs the same check by hand on any app.

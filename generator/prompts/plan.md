@@ -20,10 +20,12 @@ Config rules (config is turned into game.config.ts by code, exactly as you give 
 
 Scenes and files:
 - scenes: BootScene with key "Boot" first (it generates every texture in onPreload, then idles), then 1 to 3 gameplay scenes. Keep the scene count small.
-- files: every editable file to write, with its purpose and the names it exports. Paths are relative to src/game/ and live only in scenes/, entities/, data/ or art/. Always include scenes/index.ts, scenes/BootScene.ts, data/tuning.ts, and data/solutions.ts when solutionsRequired. Aim for 6 to 12 files.
+- files: every editable file to write, with its purpose and the names it exports. Paths are relative to src/game/ and live only in scenes/, entities/, data/ or art/. Always include scenes/index.ts, scenes/BootScene.ts, data/tuning.ts and data/solutions.ts. Aim for 6 to 12 files.
 
 Levels and solutions:
-- solutionsRequired is true for any game with levels > 1. A single-level game sets it true when its level can be won (a story, a puzzle) and false when it is an endless score chase. A playtest robot replays a scripted solution for every level, so level content must be deterministic: hand-made layouts in data files, no randomness that the solution depends on.
+- Every game proves it works with scripts in data/solutions.ts that a playtest robot replays (rules §9b): a solution for every level; or, for an endless game, a demo that raises the score through real input and a lose script that ends in a lost game over. A game whose HUD shows lives must be losable.
+- solutionsRequired is true for any game with levels > 1. A single-level game sets it true when its level can be won (a story, a puzzle) and false when it is an endless score chase (that game ships demo + lose instead). Level content must be deterministic: hand-made layouts in data files, no randomness that the solution depends on.
+- Design the threat so it really reaches the player (hazards keep moving toward the player, one place decides a hit) and the score so it really rises from the core action: the demo and lose scripts will prove both.
 - For each level give n, a name, the goal and the layout in enough detail to build it (sizes, positions, counts). Keep early levels short and easy; a level should be beatable in under 60 seconds by someone who knows the solution.
 - Turn-based puzzles (grid moves: push, slide, swap, toggle…): plan the rules as one plain-TypeScript class in entities/ (for example entities/Board.ts with move, undo, clone, key, solved) that the scene uses for every move; the solutions are computed from it with a solver, so never plan move lists by hand.
 - Endless games: describe the endless rules in content.endless and leave levels empty.

@@ -256,6 +256,8 @@ export function runtimeCauses(pt: playtest.PlaytestOutput): CheckError[] {
   }
   if (pt.replay && !pt.replay.pass) {
     for (const l of pt.replay.levels.filter((x) => !x.completed)) out.push({ file: '(replay)', line: 0, rule: 'REPLAY:not-completed', message: `level ${l.level}: ${l.reasons.join(' | ').slice(0, 160)}` });
+    if (pt.replay.demo && !pt.replay.demo.completed) out.push({ file: '(replay)', line: 0, rule: 'REPLAY:demo-failed', message: `demo: ${pt.replay.demo.reasons[pt.replay.demo.reasons.length - 1]?.slice(0, 160) ?? ''}` });
+    if (pt.replay.lose && !pt.replay.lose.completed) out.push({ file: '(replay)', line: 0, rule: 'REPLAY:cannot-lose', message: `lose: ${pt.replay.lose.reasons[pt.replay.lose.reasons.length - 1]?.slice(0, 160) ?? ''}` });
     for (const e of pt.replay.errors.slice(0, 2)) out.push({ file: '(replay)', line: 0, rule: 'REPLAY:error', message: e.slice(0, 200) });
   }
   return out;

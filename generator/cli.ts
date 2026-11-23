@@ -72,7 +72,7 @@ function printResult(r: RunReport) {
   console.log(`first try    ${r.firstTry ? 'yes' : 'no'} · fixer rounds static ${r.fixerRounds.static}, runtime ${r.fixerRounds.runtime}`);
   console.log(`cost         $${r.cost.totalUsd.toFixed(3)}  (${Object.entries(r.cost.byStep).map(([k, v]) => `${k} $${v.usd.toFixed(3)}`).join(', ')})`);
   console.log(`times        start screen ${r.times.t_startScreen ? (r.times.t_startScreen / 1000).toFixed(1) + ' s' : '—'} · playable ${r.times.t_playable ? (r.times.t_playable / 1000).toFixed(1) + ' s' : '—'} · total ${(r.times.total / 1000).toFixed(1)} s`);
-  if (r.playtest) console.log(`playtest     smoke ${r.playtest.smoke?.pass ? 'pass' : 'FAIL'} (${r.playtest.smoke?.avgFps ?? '—'} fps)${r.playtest.replay ? ` · replay ${r.playtest.replay.pass ? 'pass' : 'FAIL'} ${r.playtest.replay.levels.map((l) => `L${l.level}:${l.completed ? `✓${l.attempts > 1 ? `(${l.attempts})` : ''}` : '✗'}`).join(' ')}` : ''}`);
+  if (r.playtest) console.log(`playtest     smoke ${r.playtest.smoke?.pass ? 'pass' : 'FAIL'} (${r.playtest.smoke?.avgFps ?? '—'} fps)${r.playtest.replay ? ` · replay ${r.playtest.replay.pass ? 'pass' : 'FAIL'} ${r.playtest.replay.levels.map((l) => `L${l.level}:${l.completed ? `✓${l.attempts > 1 ? `(${l.attempts})` : ''}` : '✗'}`).join(' ')}${r.playtest.replay.demo ? ` demo:${r.playtest.replay.demo.completed ? '✓' : '✗'}` : ''}${r.playtest.replay.lose ? ` lose:${r.playtest.replay.lose.completed ? '✓' : '✗'}` : r.playtest.replay.lose === null ? ' lose:n/a' : ''}` : ''}`);
   if (r.lockedRestored.length) console.log(`restored     ${r.lockedRestored.join(', ')}`);
   if (r.choices.length) console.log(`choices      ${r.choices.join(' · ')}`);
   console.log(`folder       runs/${r.id}`);
