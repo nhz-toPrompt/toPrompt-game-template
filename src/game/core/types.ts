@@ -7,6 +7,8 @@ export type Action = 'left' | 'right' | 'up' | 'down' | 'action1' | 'action2' | 
 export type Quality = 'high' | 'low';
 export type RendererKind = 'webgl' | 'canvas';
 export type Stats = Record<string, string | number>;
+/** The seeded random generator type (this.rng). Defined in ./rng; re-exported here because game code looks for it here. */
+export type { Rng } from './rng';
 
 export interface GameOverPayload {
   score: number;

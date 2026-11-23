@@ -134,13 +134,15 @@ Audio unlocks on the first tap/key; Sound/Music/mute are player settings (shell)
 | `art.spritesheetFromPixels(this, 'hero-run', [frameA, frameB], palette, 4)` | frames 0..n-1 → `anims.generateFrameNumbers` |
 | `art.gradientTexture(this, 'sky', this.W, this.H, ['#123', '#456'])` · `art.starfield(this, 'stars', w, h, 200, this.rng)` | backgrounds |
 No image/audio/font files, no `http(s)://` (R1).
+Art functions that need randomness take the scene's seeded generator as a parameter: `export function makeTextures(scene: Phaser.Scene, rng: Rng)` with `import type { Rng } from '@/game/core/rng'` (also exported from `@/game/core/types`), called from Boot as `makeTextures(this, this.rng)`. Never declare your own Rng type.
 
 ## 9. Tuning — every gameplay number in `data/tuning.ts`
 `src/game/data/tuning.ts` exports **exactly one** const object; scenes and entities read from it:
 ```ts
 export const TUNING = { gravity: 1300, player: { speed: 300, jumpVelocity: 640 }, spawn: { everyMs: 900 }, score: { coin: 10 } } as const;
 ```
-Speeds, gravity, spawn rates, timings (cooldowns, tween/effect durations), scoring, lives → TUNING. `check:game` errors if the file is missing or not a single exported object, or if no scene/entity imports it, and **warns** on numeric literals assigned to speed/gravity/spawn/delay/duration/score-like names or passed to `setVelocity*`, `setGravity*`, `setAcceleration*`, `setDrag*`, `setBounce*`, `delayedCall`. Layout pixels and colours may stay inline.
+Speeds, gravity, spawn rates, timings (cooldowns, tween/effect durations), scoring, lives → TUNING.
+`as const` makes every value a literal type: `private lives = TUNING.lives` has type `3`, so `this.lives = 2` fails ("number is not assignable to type '3'"). Annotate mutable state: `private lives: number = TUNING.lives`, `let delay: number = TUNING.spawn.everyMs`. Read nested keys exactly as tuning.ts defines them. `check:game` errors if the file is missing or not a single exported object, or if no scene/entity imports it, and **warns** on numeric literals assigned to speed/gravity/spawn/delay/duration/score-like names or passed to `setVelocity*`, `setGravity*`, `setAcceleration*`, `setDrag*`, `setBounce*`, `delayedCall`. Layout pixels and colours may stay inline.
 
 ## 9b. Proof of play — `data/solutions.ts` (every game; R14, R15)
 A playtest robot replays scripts from this file through the real input path. Running, rendering and 60 fps are not enough: the build passes only when the robot proves the game works. check:game (R14, R15) imports the file first and rejects missing, empty or malformed scripts.

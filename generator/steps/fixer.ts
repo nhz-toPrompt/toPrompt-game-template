@@ -73,7 +73,10 @@ export function filesForFix(ctx: RunContext, input: FixInput): string[] {
   return [...set].filter((f) => ctx.workspace.read(GAME + f) !== undefined || f === 'data/solutions.ts').sort();
 }
 
-function hint(e: CheckError): string {
+export function hint(e: CheckError): string {
+  if (e.rule === 'TS2322' && /Type 'number' is not assignable to type '-?[\d.]+'/.test(e.message)) return 'TUNING is `as const`, so a variable or field initialised from it got a literal type: annotate it, e.g. `private lives: number = TUNING.lives` (do not remove as const)';
+  if ((e.rule === 'TS2339' || e.rule === 'TS2551') && /readonly /.test(e.message)) return 'that key does not exist in TUNING: use the exact key data/tuning.ts defines (it is in the files below) or add the missing key to tuning.ts';
+  if (/\bRng\b/.test(e.message)) return 'use the foundation type: `import type { Rng } from \'@/game/core/rng\'` and pass this.rng; delete any locally declared Rng type';
   if (/^R\d+$/.test(e.rule)) return `see rule ${e.rule} in GAME_TEMPLATE_RULES.md (§11 hard rules); the message above names the fix`;
   if (e.rule === 'TS2307') return 'the import path does not exist: import an existing file or write it';
   if (e.rule === 'TS2339' || e.rule === 'TS2551') return 'that property/method does not exist on the type: use the real API from the rules document or the imported file';

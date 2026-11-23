@@ -144,7 +144,9 @@ function buildTask(ctx: RunContext, plan: GamePlan, call: CallSpec, fullPaths: s
   const earlier = ctx.workspace.list(GAME).filter((p) => ctx.workspace.writes.some((w) => w.path === p && w.step !== 'config'));
   const shown = earlier.map((p) => {
     const content = ctx.workspace.read(p)!;
-    const full = fullPaths.includes(p) || (call.fullContext && !p.startsWith(GAME + 'art/'));
+    // data/ (tuning, levels) is the contract later files read key by key: always in full. (Showing only the
+    // top-level keys of a large tuning.ts made scenes guess nested names: 30+ TS2339 errors in one run.)
+    const full = fullPaths.includes(p) || p.startsWith(GAME + 'data/') || (call.fullContext && !p.startsWith(GAME + 'art/'));
     if (Buffer.byteLength(content) <= FULL_LIMIT || full) return `### ${p}\n\`\`\`ts\n${content}\n\`\`\``;
     return `### ${p} (exports only — the file is larger than 6 KB)\n\`\`\`ts\n${extractExports(p, content)}\n\`\`\``;
   });

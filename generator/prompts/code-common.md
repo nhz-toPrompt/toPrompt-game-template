@@ -14,7 +14,8 @@ Rules that the checker enforces (a violation fails the build):
 - Pointers: read pointer.worldX / pointer.worldY, never pointer.x / pointer.y.
 - Sizes: use this.W and this.H; never read camera, scale, config, canvas or renderer width/height/x/y.
 - No URLs, no asset files, no fetch, XMLHttpRequest or WebSocket. Art comes from art.* helpers, sound from this.sfx.
-- Every gameplay number (speeds, gravity, spawn rates, delays, durations, scores, lives) comes from TUNING in data/tuning.ts, which exports exactly one const object.
+- Every gameplay number (speeds, gravity, spawn rates, delays, durations, scores, lives) comes from TUNING in data/tuning.ts, which exports exactly one const object. Use only keys that exist in tuning.ts (it is shown in full); add a key there rather than guessing. TUNING is `as const`, so annotate mutable state copied from it: `private lives: number = TUNING.lives`.
+- The seeded random generator type is `Rng` from "@/game/core/rng"; pass this.rng into art or entity code that needs randomness, never declare your own.
 - Every hud key in the config is updated with this.stat('<key>', value). The game ends with this.gameOver({ score, won, stats }) or advances with this.levelComplete({ level, score, stats }).
 - onShutdown runs after physics and input have shut down: only stop your own music loops or timers there, and guard plugin access with ?.
 
