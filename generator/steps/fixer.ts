@@ -9,7 +9,7 @@ import { callStructured } from '../llm';
 import type { ModelRole } from '../pricing';
 import { loadPrompt, rulesDoc } from '../prompt-loader';
 import { WriteFiles, type CheckError, type GamePlan } from '../schemas';
-import { isEditableGamePath } from '../workspace';
+import { isEditableGamePath, lastWins, writeProblems } from '../workspace';
 
 const GAME = 'src/game/';
 
@@ -116,14 +116,18 @@ export async function step(input: FixInput, ctx: RunContext): Promise<FixOutput>
       if (chars - lastReport >= 4000) { lastReport = chars; ctx.emit('nodeProgress', { step: 'fixer', status: 'streaming', kind: input.kind, round: input.round, chars }); }
     },
     validate: (w) => {
+      const errs = writeProblems(w.files);
       const bad = w.files.filter((f) => !allowed.has(f.path));
-      return bad.length ? `You may only write: ${[...allowed].join(', ')}. Not allowed: ${bad.map((f) => f.path).join(', ')}.` : null;
+      if (bad.length) errs.push(`You may only write: ${[...allowed].join(', ')}. Not allowed: ${bad.map((f) => f.path).join(', ')}.`);
+      return errs.length ? errs.join('\n') : null;
     },
   });
-  for (const f of out.files) {
+  const { files: outFiles, repeated } = lastWins(out.files);
+  if (repeated.length) ctx.emit('nodeProgress', { step: 'fixer', status: 'repeated-paths', files: repeated });
+  for (const f of outFiles) {
     ctx.workspace.write(GAME + f.path, f.content, label);
     ctx.emit('fileGenerated', { path: GAME + f.path, bytes: Buffer.byteLength(f.content), step: label });
   }
-  ctx.emit('nodeProgress', { step: 'fixer', status: 'done', kind: input.kind, round: input.round, files: out.files.map((f) => f.path) });
-  return { written: out.files.map((f) => f.path), model };
+  ctx.emit('nodeProgress', { step: 'fixer', status: 'done', kind: input.kind, round: input.round, files: outFiles.map((f) => f.path) });
+  return { written: outFiles.map((f) => f.path), model };
 }

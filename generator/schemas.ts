@@ -98,7 +98,11 @@ export const FileWrite = z.object({
   content: z.string(),
 });
 export type FileWrite = z.infer<typeof FileWrite>;
-export const WriteFiles = z.object({ files: z.array(FileWrite).min(1) });
+/** notes comes first so the model reasons there (not in code comments) before it writes the files. */
+export const WriteFiles = z.object({
+  notes: z.string().optional().describe('Think here first: what you will write or change and why, and any working-out (positions, timings, counts). Never put this reasoning in code comments.'),
+  files: z.array(FileWrite).min(1),
+});
 export type WriteFiles = z.infer<typeof WriteFiles>;
 
 // ── ⑤ Checks ──────────────────────────────────────────────────────────────────

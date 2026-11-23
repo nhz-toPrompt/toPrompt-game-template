@@ -1,10 +1,26 @@
-- data/solutions.ts (required for this game): a scripted solution for every level, which a playtest robot replays. It must actually beat each level.
-  - Shape: `import type { SolutionStep } from '@/game/core/types';` then `export const solutions: Record<number, SolutionStep[]> = { 1: [...], 2: [...], ... }` with an entry for every level from 1 to config.levels.
-  - Each step has `at` = milliseconds of game time from the moment the level's scene is created (the clock pauses with the game). Three kinds:
-    - `{ at, action, down }`: press (down: true) or release (down: false) an action: left, right, up, down, action1, action2. Same as a player holding the key. Always release what you press.
-    - `{ at, pointer: { x, y, kind } }`: a mouse/touch event at logical WORLD coordinates; kind is 'down', 'move' or 'up'. A tap is a 'down' then an 'up' 40 ms later at the same point. A drag is 'down', several 'move's 16–30 ms apart, then 'up'.
-    - `{ at, choice }`: answer the next open dialog with a choice id ('' continues a dialog that has no choices). A choice step waits until a dialog is open.
-  - The level passes when the game calls this.levelComplete for that level (or this.gameOver with won: true on the last level) within the last step's time + 15 seconds.
-  - Leave generous margins: wait for intro tweens and deal animations to finish before the first input; space moves so each completes (if a move tweens for 90 ms, press every 150–200 ms); for movement games jump early rather than late.
-  - The replay seeds this.rng with a fixed seed, and you may add `export const replaySeed = '<text>'` to choose it. Never make a solution depend on random values you cannot predict: hand-made level data must be deterministic.
-  - solutions.ts is also imported in Node.js by the playtest: it may contain plain TypeScript (for example a small breadth-first search over your own level data that computes the moves), but it must not import Phaser or any file that imports Phaser. Importing your own pure data files is fine.
+Last task of the code: the level solutions.
+
+Write data/solutions.ts now: a solution for every level from 1 to config.levels, which a playtest robot replays through the real game. It must actually beat each level. Every other file of the game is already written and shown in the task (in full, except art/).
+
+Shape: `import type { SolutionStep } from '@/game/core/types';` then `export const solutions: Record<number, SolutionStep[]> = { 1: [...], 2: [...], ... }` (the object may also be built with code). Optional: `export const replaySeed = '<text>'` chooses the seed this.rng uses during replays.
+
+Each step has `at` = milliseconds of game time from the moment the level's scene is created (the clock pauses with the game):
+- `{ at, action, down }`: press (down: true) or release (down: false) left, right, up, down, action1 or action2, like a player holding the key. Always release what you press.
+- `{ at, pointer: { x, y, kind } }`: a mouse/touch event at logical WORLD coordinates; kind 'down', 'move' or 'up'. A tap is 'down' then 'up' 40 ms later at the same point. A drag is 'down', several 'move's 16–30 ms apart, then 'up'.
+- `{ at, choice }`: answer the next open dialog with a choice id ('' continues a dialog without choices). It waits until a dialog is open.
+A level passes when the game calls this.levelComplete for that level (or this.gameOver with won: true on the last level) within the last step's time + 15 seconds.
+
+Turn-based puzzles with deterministic rules (moves on a grid: push, slide, swap, toggle, rotate…): never work the moves out yourself, even for easy levels. Compute them with the game's own rules class, exactly as examples/grid-puzzle/data/solutions.ts does:
+- `import { keySteps, solveBfs } from '@/game/core/solver';` and the rules class from ../entities/ and the level data.
+- solveBfs({ label: `level ${n}`, start, moves, next, isGoal, key }) returns the shortest move list or throws. `next(state, move)` must return a NEW state (use the class's clone(), then apply the move) or null when the move is impossible or changes nothing. `key(state)` must be equal for equal positions (player and every movable piece). If the class has no clone(), keep the state as the list of moves so far and rebuild the board by replaying them from the start.
+- keySteps(moves, { startMs, gapMs }) turns moves into key presses. startMs: after the level's intro (fade-in, deal) has finished. gapMs: longer than the slowest single move in the scene (a slide across the whole board: cells × time per cell) plus its input cooldown, with a margin.
+- The scene must use this same class for its moves, so the replay checks the real game.
+- check:game imports this file in Node.js and reports a level the solver cannot solve; nothing to prove by hand.
+
+Real-time games (action, physics, pointer, story): write timed steps from the level data, tuning and scene code you can see. Leave generous margins: wait for intro tweens and deals before the first input, space actions so each completes, and for movement games jump early rather than late. Never depend on random values you cannot predict.
+
+The file is imported in Node.js: plain TypeScript only, and it must not import Phaser or any file that imports Phaser (rules classes in entities/ must be plain TypeScript for this).
+
+Write only data/solutions.ts in this call. Put any working-out in notes, never in comments.
+---USER---
+{{task}}

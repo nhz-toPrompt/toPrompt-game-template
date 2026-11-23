@@ -21,7 +21,23 @@ export interface ReplaySummary {
 }
 export interface PlaytestOutput { passed: boolean; smoke: SmokeSummary | null; replay: ReplaySummary | null; report: string; ms: number }
 
-export async function step(input: { plan: GamePlan; round: number }, ctx: RunContext): Promise<PlaytestOutput> {
+/**
+ * Playtests of concurrent runs (gen:test --concurrency N) take turns: two smoke tests measuring frame times at
+ * once would fail the fps bar because of each other. AI steps of other runs keep running meanwhile.
+ */
+let queue: Promise<unknown> = Promise.resolve();
+
+let running = 0;
+
+export function step(input: { plan: GamePlan; round: number }, ctx: RunContext): Promise<PlaytestOutput> {
+  if (running > 0) ctx.emit('nodeProgress', { step: 'playtest', status: 'queued', round: input.round, waitingFor: running });
+  running++;
+  const turn = queue.then(() => runPlaytest(input, ctx)).finally(() => { running--; });
+  queue = turn.catch(() => undefined);
+  return turn;
+}
+
+async function runPlaytest(input: { plan: GamePlan; round: number }, ctx: RunContext): Promise<PlaytestOutput> {
   ctx.emit('nodeProgress', { step: 'playtest', status: 'start', round: input.round });
   const t0 = Date.now();
   const dir = ctx.runDir;

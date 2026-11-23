@@ -1,6 +1,7 @@
 /**
  * pnpm gen "<prompt>" [--answers '{"q1":"..."}'] [--no-playtest] [--screens] [--keep]
- * pnpm gen:test [--ids a,b] [--style action] [--concurrency 2] [--budget 60] [--no-playtest] [--label baseline] [--keep]
+ * pnpm gen:test [--ids a,b] [--style action] [--concurrency 2] [--budget 60] [--no-playtest] [--label baseline] [--keep] [--keep-going]
+ *   Stops on the first failed build by default (no new builds start; running ones finish); --keep-going runs all.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -113,6 +114,8 @@ async function genTest(args: string[]) {
   const budget = Number(flag(args, '--budget') ?? 60);
   const label = flag(args, '--label') ?? 'run';
   const playtestOn = !args.includes('--no-playtest');
+  const stopOnFail = !args.includes('--keep-going');
+  let stopped: string | null = null;
   const chosen = all.filter((t) => (!ids || ids.includes(t.id)) && (!style || t.style === style));
   const builds = chosen.filter((t) => !t.triageOnly);
   const extras = chosen.filter((t) => t.triageOnly);
@@ -120,7 +123,7 @@ async function genTest(args: string[]) {
   let spent = 0;
   const reports: RunReport[] = [];
   const skipped: string[] = [];
-  console.log(`gen:test "${label}" — ${builds.length} builds + ${extras.length} triage cases · concurrency ${concurrency} · budget $${budget}`);
+  console.log(`gen:test "${label}" — ${builds.length} builds + ${extras.length} triage cases · concurrency ${concurrency} · budget $${budget}${stopOnFail ? ' · stops on the first failed build' : ''}`);
 
   const extraResults: TriageExtraResult[] = [];
   for (const tc of extras) {
@@ -134,7 +137,7 @@ async function genTest(args: string[]) {
   const worker = async () => {
     while (next < builds.length) {
       const tc = builds[next++];
-      if (spent >= budget) { skipped.push(tc.id); continue; }
+      if (spent >= budget || stopped) { skipped.push(tc.id); continue; }
       console.log(`▶ ${tc.id} (${tc.style})`);
       const r = await runOne(
         { prompt: tc.prompt, testId: tc.id, expectedStyle: tc.style, answers: tc.answers, label },
@@ -143,11 +146,16 @@ async function genTest(args: string[]) {
       spent += r.cost.totalUsd;
       reports.push(r);
       console.log(`■ ${tc.id}: ${r.status}${r.failedStep ? ` @${r.failedStep}` : ''} · first try ${r.firstTry ? 'yes' : 'no'} · $${r.cost.totalUsd.toFixed(2)} · ${(r.times.total / 1000).toFixed(0)} s · spent $${spent.toFixed(2)}`);
+      const good = r.status === (playtestOn ? 'playable' : 'compiles');
+      if (!good && stopOnFail && !stopped) {
+        stopped = `${tc.id}: ${r.status}${r.failedStep ? ` @${r.failedStep}` : ''} — ${(r.failure ?? '').split('\n')[0].slice(0, 200)}`;
+        console.log(`✋ stopping: ${stopped}\n   no new builds will start; running builds finish (use --keep-going to run everything)`);
+      }
     }
   };
   await Promise.all(Array.from({ length: concurrency }, worker));
 
-  const files = writeSummary({ label, reports, extras: extraResults, skipped, budget, spent, wallMs: Date.now() - t0, playtest: playtestOn, cases: builds.map((b) => ({ id: b.id, style: b.style })) });
+  const files = writeSummary({ label, reports, extras: extraResults, skipped, stopped, budget, spent, wallMs: Date.now() - t0, playtest: playtestOn, cases: builds.map((b) => ({ id: b.id, style: b.style })) });
   console.log(`\nsummary → ${files.md}\n          ${files.json}`);
 }
 

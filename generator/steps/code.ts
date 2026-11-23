@@ -1,8 +1,10 @@
 /**
- * ④ Game code (Sonnet, 3–4 calls in order): art + data (+ solutions) → entities → scenes.
+ * ④ Game code (Sonnet, 3–5 calls in order): art + data → entities → scenes → level solutions (games with levels).
  * Each call gets the same cached system prefix: rules doc → common instructions + full example game → plan.
- * LangGraph port: nodes `generate_game_art_data`, `generate_game_entities`, `generate_game_scenes`
- * (each writes into generatedFiles; fileGenerated events stream to the builder).
+ * Solutions come last so they are written (or computed with core/solver) against the real rules class, level
+ * data and scene timings, all shown in full.
+ * LangGraph port: nodes `generate_game_art_data`, `generate_game_entities`, `generate_game_scenes`,
+ * `generate_game_solutions` (each writes into generatedFiles; fileGenerated events stream to the builder).
  */
 import ts from 'typescript';
 import type { RunContext } from '../context';
@@ -10,14 +12,23 @@ import { exampleFiles } from '../examples';
 import { callStructured, type SystemPart } from '../llm';
 import { loadPrompt, rulesDoc } from '../prompt-loader';
 import { WriteFiles, type GamePlan } from '../schemas';
-import { isEditableGamePath } from '../workspace';
+import { isEditableGamePath, lastWins, writeProblems } from '../workspace';
 
 const FULL_LIMIT = 6 * 1024;
 const GAME = 'src/game/';
 
 export interface CodeOutput { files: string[]; calls: number }
 
-interface CallSpec { name: 'code-art-data' | 'code-entities' | 'code-scenes'; folders: string[]; files: string[]; label: string }
+const SOLUTIONS = 'data/solutions.ts';
+
+interface CallSpec {
+  name: 'code-art-data' | 'code-entities' | 'code-scenes' | 'code-solutions';
+  folders: string[];
+  files: string[];
+  label: string;
+  /** Show every earlier file in full (art/ as exports only), not just the small ones. */
+  fullContext?: boolean;
+}
 
 /** The cached system prefix shared by every code call (and, for its first block, by the fixer). */
 export function codeSystem(ctx: RunContext, plan: GamePlan): SystemPart[] {
@@ -32,7 +43,7 @@ export function codeSystem(ctx: RunContext, plan: GamePlan): SystemPart[] {
 export function planCalls(plan: GamePlan): CallSpec[] {
   const files = plan.files.map((f) => f.path);
   const inFolder = (...folders: string[]) => files.filter((p) => folders.includes(p.split('/')[0]));
-  const calls: CallSpec[] = [{ name: 'code-art-data', folders: ['art', 'data'], files: inFolder('art', 'data'), label: 'art + data' }];
+  const calls: CallSpec[] = [{ name: 'code-art-data', folders: ['art', 'data'], files: inFolder('art', 'data').filter((p) => p !== SOLUTIONS), label: 'art + data' }];
   const ents = inFolder('entities');
   if (ents.length) calls.push({ name: 'code-entities', folders: ['entities'], files: ents, label: 'entities' });
   const sceneFiles = inFolder('scenes');
@@ -46,6 +57,9 @@ export function planCalls(plan: GamePlan): CallSpec[] {
   } else {
     calls.push({ name: 'code-scenes', folders: ['scenes'], files: sceneFiles, label: 'scenes' });
   }
+  if (plan.solutionsRequired || files.includes(SOLUTIONS)) {
+    calls.push({ name: 'code-solutions', folders: ['data'], files: [SOLUTIONS], label: 'level solutions', fullContext: true });
+  }
   return calls;
 }
 
@@ -57,7 +71,9 @@ export async function step(input: { plan: GamePlan }, ctx: RunContext): Promise<
   for (const [i, call] of calls.entries()) {
     ctx.emit('nodeProgress', { step: 'code', status: 'start', call: i + 1, of: calls.length, label: call.label });
     const stepName = `${call.name}${calls.filter((c) => c.name === call.name).length > 1 ? `-${i}` : ''}`;
-    const accept = (files: WriteFiles['files'], step: string) => {
+    const accept = (all: WriteFiles['files'], step: string) => {
+      const { files, repeated } = lastWins(all);
+      if (repeated.length) ctx.emit('nodeProgress', { step: 'code', status: 'repeated-paths', label: call.label, files: repeated });
       for (const f of files) {
         ctx.workspace.write(GAME + f.path, f.content, step);
         written.push(f.path);
@@ -82,10 +98,7 @@ export async function step(input: { plan: GamePlan }, ctx: RunContext): Promise<
 
 async function codeCall(ctx: RunContext, plan: GamePlan, system: SystemPart[], call: CallSpec, step: string, requireAll: boolean, fullPaths: string[] = []): Promise<WriteFiles> {
   const task = buildTask(ctx, plan, call, fullPaths);
-  const p = loadPrompt(call.name, {
-    task,
-    solutions: call.name === 'code-art-data' && plan.solutionsRequired ? loadPrompt('code-solutions').system : '',
-  });
+  const p = loadPrompt(call.name, { task });
   let lastReport = 0;
   return callStructured(ctx, {
     step,
@@ -112,9 +125,11 @@ function validateWrites(w: WriteFiles, call: CallSpec, requireAll: boolean): str
     else if (!call.folders.includes(f.path.split('/')[0])) errs.push(`"${f.path}": this call writes only ${call.folders.map((d) => d + '/').join(' and ')} files.`);
     if (/TODO|\.\.\. ?(rest|existing|same)/i.test(f.content) && f.content.length < 400) errs.push(`"${f.path}" looks like a placeholder; write the complete file.`);
   }
+  errs.push(...writeProblems(w.files));
   const paths = w.files.map((f) => f.path);
   const missing = call.files.filter((p) => !paths.includes(p));
   if (requireAll && missing.length) errs.push(`Missing planned files: ${missing.join(', ')}. Write all of them in this call.`);
+  if (requireAll) for (const p of paths) if (!call.files.includes(p)) errs.push(`"${p}": write only ${call.files.join(', ')} in this call; the other files are done.`);
   if (!w.files.length) errs.push('No files were written.');
   return errs.length ? `Fix these and call write_files again with all the files of this call:\n${errs.map((e) => `- ${e}`).join('\n')}` : null;
 }
@@ -129,7 +144,8 @@ function buildTask(ctx: RunContext, plan: GamePlan, call: CallSpec, fullPaths: s
   const earlier = ctx.workspace.list(GAME).filter((p) => ctx.workspace.writes.some((w) => w.path === p && w.step !== 'config'));
   const shown = earlier.map((p) => {
     const content = ctx.workspace.read(p)!;
-    if (Buffer.byteLength(content) <= FULL_LIMIT || fullPaths.includes(p)) return `### ${p}\n\`\`\`ts\n${content}\n\`\`\``;
+    const full = fullPaths.includes(p) || (call.fullContext && !p.startsWith(GAME + 'art/'));
+    if (Buffer.byteLength(content) <= FULL_LIMIT || full) return `### ${p}\n\`\`\`ts\n${content}\n\`\`\``;
     return `### ${p} (exports only — the file is larger than 6 KB)\n\`\`\`ts\n${extractExports(p, content)}\n\`\`\``;
   });
   return [

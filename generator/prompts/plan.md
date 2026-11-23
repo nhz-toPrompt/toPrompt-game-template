@@ -25,6 +25,7 @@ Scenes and files:
 Levels and solutions:
 - solutionsRequired is true for any game with levels > 1 or hand-made levels. A playtest robot replays a scripted solution for every level, so level content must be deterministic: hand-made layouts in data files, no randomness that the solution depends on.
 - For each level give n, a name, the goal and the layout in enough detail to build it (sizes, positions, counts). Keep early levels short and easy; a level should be beatable in under 60 seconds by someone who knows the solution.
+- Turn-based puzzles (grid moves: push, slide, swap, toggle…): plan the rules as one plain-TypeScript class in entities/ (for example entities/Board.ts with move, undo, clone, key, solved) that the scene uses for every move; the solutions are computed from it with a solver, so never plan move lists by hand.
 - Endless games: describe the endless rules in content.endless and leave levels empty.
 
 choices: list, in plain English, the decisions you made that the request did not specify (for example "Three lives, not one", "Portrait so it works on phones", "Neon art style"). 3 to 8 short items.

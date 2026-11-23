@@ -11,7 +11,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import Anthropic from '@anthropic-ai/sdk';
 import type { z } from 'zod/v4';
-import type { RunContext } from './context';
+import { CostCapError, type RunContext } from './context';
 import type { ModelRole } from './pricing';
 import { toolSchema } from './schemas';
 
@@ -130,7 +130,14 @@ export async function callStructured<T>(ctx: RunContext, call: StructuredCall<T>
       logCall(ctx, call.step, { model, attempt, request: summarizeRequest(request), error: String(err) });
       throw err;
     }
-    const usd = ctx.addUsage(call.step, call.role, message.usage);
+    let usd: number;
+    try {
+      usd = ctx.addUsage(call.step, call.role, message.usage);
+    } catch (e) {
+      // The call that crossed the cost cap is still logged (it was paid for), then the run stops.
+      if (e instanceof CostCapError) logCall(ctx, call.step, { model, role: call.role, attempt, ms: Date.now() - t0, usd: 'over cap', request: summarizeRequest(request), response: { stop_reason: message.stop_reason, usage: message.usage, content: message.content }, problem: e.message });
+      throw e;
+    }
     const block = message.content.find((b): b is Anthropic.ToolUseBlock => b.type === 'tool_use' && b.name === call.tool.name);
 
     let problem: string | null = null;

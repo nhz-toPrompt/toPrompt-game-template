@@ -8,6 +8,8 @@ export interface SummaryInput {
   reports: RunReport[];
   extras: Array<{ id: string; prompt: string; correct: boolean; detail: string; costUsd: number }>;
   skipped: string[];
+  /** Set when the run stopped on a failed build (default): which build and why. */
+  stopped?: string | null;
   budget: number;
   spent: number;
   wallMs: number;
@@ -63,7 +65,8 @@ export function writeSummary(s: SummaryInput): { md: string; json: string } {
   const rows = [...styles.map((st) => [st, stats(s.reports.filter((r) => s.cases.find((c) => c.id === r.testId)?.style === st), s.playtest)] as const), ['overall', stats(s.reports, s.playtest)] as const];
   const md: string[] = [];
   md.push(`# Generator summary — ${s.label}`, '');
-  md.push(`${new Date().toISOString()} · ${s.reports.length} builds${s.skipped.length ? ` (${s.skipped.length} skipped: budget)` : ''} · playtest ${s.playtest ? 'on' : 'OFF (status "compiles" counted, nothing is called playable)'}`, '');
+  md.push(`${new Date().toISOString()} · ${s.reports.length} builds${s.skipped.length ? ` (${s.skipped.length} not started: ${s.stopped ? 'stopped on a failure' : 'budget'})` : ''} · playtest ${s.playtest ? 'on' : 'OFF (status "compiles" counted, nothing is called playable)'}`, '');
+  if (s.stopped) md.push(`**Stopped early on a failed build:** ${s.stopped}. The per-style numbers below cover only the builds that ran.`, '');
   md.push(`| style | runs | first-try ${okWord} | ${okWord} after fixes | gate (≥${GATE * 100}%) | avg cost | max cost | avg t_startScreen | avg t_${s.playtest ? 'playable' : 'compiles'} | avg fixer rounds | triage style match |`);
   md.push('|---|---|---|---|---|---|---|---|---|---|---|');
   for (const [name, x] of rows) {
@@ -86,7 +89,7 @@ export function writeSummary(s: SummaryInput): { md: string; json: string } {
     for (const e of s.extras) md.push(`| ${e.id} | ${e.prompt} | ${e.correct ? 'yes' : 'NO'} | ${e.detail.replace(/\|/g, '/')} |`);
   }
   md.push('', '## Totals', '', `- Spend: $${s.spent.toFixed(2)} of a $${s.budget} budget`, `- Wall time: ${(s.wallMs / 60000).toFixed(1)} min`);
-  if (s.skipped.length) md.push(`- Not started (budget reached): ${s.skipped.join(', ')}`);
+  if (s.skipped.length) md.push(`- Not started (${s.stopped ? 'stopped on a failed build' : 'budget reached'}): ${s.skipped.join(', ')}`);
 
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '').replace('T', '-');
   const base = join(REPO_ROOT, 'runs', `summary-${s.label}-${stamp}`);

@@ -17,6 +17,27 @@ export function isEditableGamePath(rel: string): boolean {
   return parts.length >= 2 && (EDITABLE_DIRS as readonly string[]).includes(parts[0]) && /\.(ts|tsx)$/.test(rel);
 }
 
+/** Largest file the AI may write; bigger means reasoning or duplicated code ended up in the file. */
+export const MAX_FILE_BYTES = 60 * 1024;
+
+/** Problems shared by every write_files validation (code and fixer calls). */
+export function writeProblems(files: Array<{ path: string; content: string }>): string[] {
+  const errs: string[] = [];
+  for (const f of files) {
+    const bytes = Buffer.byteLength(f.content);
+    if (bytes > MAX_FILE_BYTES) errs.push(`"${f.path}" is ${Math.round(bytes / 1024)} KB (limit ${MAX_FILE_BYTES / 1024} KB): put reasoning in notes, not in comments, and never repeat code.`);
+  }
+  return errs;
+}
+
+/** A path written twice in one reply: the last version wins (the model's final answer). Returns the repeated paths. */
+export function lastWins<T extends { path: string }>(files: T[]): { files: T[]; repeated: string[] } {
+  const map = new Map<string, T>();
+  const repeated: string[] = [];
+  for (const f of files) { if (map.has(f.path)) repeated.push(f.path); map.delete(f.path); map.set(f.path, f); }
+  return { files: [...map.values()], repeated: [...new Set(repeated)] };
+}
+
 export class Workspace {
   readonly files: Record<string, string> = {};
   /** Deleted paths (tombstones) — removed from disk on flush, like the agent-server's sweptFilePaths. */

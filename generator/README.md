@@ -22,12 +22,16 @@ Check the wiring with one tiny call per model: `pnpm gen:llm-check`.
 pnpm gen "A cat jumps across rooftops collecting fish. 3 levels."   # one run, live output
 pnpm gen "…" --answers '{"q1":"Endless"}' --screens --keep        # preset answers, start-screen PNG, keep node_modules
 pnpm gen "…" --no-playtest                                         # stop after checks (status "compiles")
-pnpm gen:test --label baseline                                     # the whole test set (30 builds + 3 triage cases)
+pnpm gen:test --label baseline                                     # the whole test set (30 builds + 3 triage cases); stops on the first failed build
+pnpm gen:test --label baseline --keep-going                        # … run every build even after failures
 pnpm gen:test --ids rooftop-cat,gem-match --concurrency 1 --budget 10
 pnpm gen:test --style physics --label physics-only
 ```
 
 Limits: $8 per run (status `cost_cap`), `--budget` per test-set run (default $60; no new runs start after it).
+`gen:test` stops on the first failed build by default: no new builds start, running builds finish, and the summary says
+which build stopped it and why (`--keep-going` runs everything). Playtests of concurrent runs take turns, so frame-rate
+measurements never compete for the CPU; the AI steps of other runs keep going meanwhile.
 In single-run mode triage questions are asked in the terminal (Enter = default).
 
 ## The flow
@@ -37,9 +41,9 @@ In single-run mode triage questions are asked in the terminal (Enter = default).
 | ① | Triage: supported? style? clear? ≤3 questions with defaults, add-ons | Haiku | `steps/triage.ts`, `prompts/triage.md` | `triage_game` (pause point when questions are returned) |
 | ② | Game plan: config + design + files + choices (streamed) | Sonnet | `steps/plan.ts`, `prompts/plan.md` | `plan_game` (locked spec, like `plan_features`) |
 | ③ | Config: run app, `game.config.ts` from the plan, stub Boot, `defineGame` validation, optional start-screen PNG | none | `steps/config.ts` | `emit_game_config` + sandbox scaffold (start screen visible early) |
-| ④ | Code: art + data (+ solutions) → entities → scenes (3–4 calls, shared cached prefix) | Sonnet | `steps/code.ts`, `prompts/code-*.md` | `generate_game_art_data`, `generate_game_entities`, `generate_game_scenes` |
+| ④ | Code: art + data → entities → scenes → level solutions (3–5 calls, shared cached prefix; a call that leaves out planned files gets one follow-up for just those) | Sonnet | `steps/code.ts`, `prompts/code-*.md` | `generate_game_art_data`, `generate_game_entities`, `generate_game_scenes`, `generate_game_solutions` |
 | ⑤ | Checks: restore locked files, `tsc --noEmit`, `check:game --json` | none | `steps/checks.ts` | `game_checks` (+ restore from `foundation.lock.json`) |
-| ⑥ | Fixer: static rounds Haiku, Haiku, Sonnet; runtime rounds Sonnet (≤2) | Haiku → Sonnet | `steps/fixer.ts`, `prompts/fix.md` | like `validate_and_fix` (deterministic first, Haiku, Sonnet fallback) |
+| ⑥ | Fixer: static rounds Haiku, Haiku, Sonnet (a round that adds errors is undone); runtime rounds Sonnet (≤2), with per-input replay traces | Haiku → Sonnet | `steps/fixer.ts`, `prompts/fix.md` | like `validate_and_fix` (deterministic first, Haiku, Sonnet fallback) |
 | ⑦ | Playtest: dev server → smoke `normal` → replay every level solution | none | `steps/playtest.ts` (uses `pnpm smoke`, `pnpm replay`) | the convergence gate after delivery |
 | ⑧ | Report: `runs/<id>/report.json` | none | `run.ts` | final state / `project_traces` |
 
@@ -51,6 +55,10 @@ Porting rules the code already follows:
 - Progress goes through `ctx.emit(event, payload)` with the builder's SSE names: `nodeProgress`, `fileGenerated`, `costUpdate`, `stage` (↔ `postGenStage`).
 - Every LLM call goes through `llm.ts` (one wrapper: forced tool use + zod validation + one retry with the errors, prompt caching,
   cost via `pricing.ts`, logs). In toPrompt this becomes the tracked wrapper that bills the user and enforces the cost cap.
+  Streamed tool input is parsed once at the end (raw control characters inside strings are repaired; invalid JSON becomes the
+  retry, never a crash).
+- `write_files` has a `notes` field before the files: the model reasons there, not in code comments. Files over 60 KB are
+  rejected; a path written twice in one reply keeps its last version.
 - Prompts live only in `prompts/*.md` (`---USER---` splits the static system part from the user template).
 
 Caching: the code and fixer calls share one system prefix — `GAME_TEMPLATE_RULES.md` → `code-common.md` + the full example
@@ -90,6 +98,10 @@ Never edit a prompt to make it pass, special-case an id, or weaken a check, smok
 
 ## Level solutions
 
-Games with levels must ship `src/game/data/solutions.ts` (rule R14; format in GAME_TEMPLATE_RULES.md §9b). The playtest
-replays every level through `__GAME_DEBUG__.replay` on the game clock; physics games get 3 attempts, others 1.
+Games with levels must ship `src/game/data/solutions.ts` (rule R14; format in GAME_TEMPLATE_RULES.md §9b). It is written in
+the last code call, when the rules, levels and scenes exist. Turn-based puzzles compute it with `core/solver` (`solveBfs`
+over the game's own rules class) instead of hand-worked moves. check:game imports the file in Node.js (R14), so an
+unsolvable level or a malformed solution fails at ⑤, not in the playtest. The playtest replays every level through
+`__GAME_DEBUG__.replay` on the game clock; physics games get 3 attempts, others 1. A failed replay returns a per-input trace
+(HUD stats + sprite positions) for the fixer.
 `pnpm replay` runs the same check by hand on any app.
