@@ -34,8 +34,11 @@ export class GameScene extends BaseScene {
     this.slimes = [];
     this.worldWidth = this.grid[0].length * T;
 
-    // Background (fixed sky, parallax hills and clouds).
+    // Background, back to front: fixed sky with the sun, far mountains, hills with trees, clouds (parallax).
     this.add.image(0, 0, 'sky').setOrigin(0).setScrollFactor(0).setDepth(-10);
+    for (let x = 0; x < this.worldWidth * 0.15 + this.W; x += 1280) {
+      this.add.image(x, this.H - 20, 'mountains').setOrigin(0, 1).setScrollFactor(0.15).setDepth(-9.5);
+    }
     for (let x = 0; x < this.worldWidth * 0.3 + this.W; x += 1280) {
       this.add.image(x, this.H, 'hills').setOrigin(0, 1).setScrollFactor(0.3).setDepth(-9);
     }

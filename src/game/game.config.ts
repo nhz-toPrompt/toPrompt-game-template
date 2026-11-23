@@ -2,12 +2,12 @@ import { defineGame } from '@/game/core/configSchema';
 import { TUNING } from './data/tuning';
 
 export const gameConfig = defineGame({
-  id: 'pixel-hop',
-  title: 'Pixel Hop',
+  id: 'sunny-hop',
+  title: 'Sunny Hop',
   tagline: 'Run, stomp and collect your way to the flag.',
   style: 'action',
   orientation: 'landscape',
-  pixelArt: true,
+  pixelArt: false,
   physics: { engine: 'arcade', gravityY: TUNING.gravity },
   controls: {
     scheme: 'dpad+1',
