@@ -139,7 +139,7 @@ export const LooksReview = z.object({
   problems: z.array(z.object({
     severity: z.enum(['major', 'minor']),
     target: z.string().describe('a texture key from the plan, or "background", "ground" or "composition"'),
-    issue: z.string().describe('what is wrong, as seen in the screenshots'),
+    issue: z.string().describe('where it is ("Screenshot 2, bottom right: …") and what is wrong there'),
     fix: z.string().describe('the concrete change: parts to add, colours, shading, sizes in logical px, positions'),
   })).max(8).describe('most important first; only what the screenshots show'),
 });

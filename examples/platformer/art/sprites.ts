@@ -199,7 +199,7 @@ function drawSlime(ctx: Ctx, frame: number): void {
 // ── coin: 4 frames of 32×32 spinning (face, turning, edge, turning) ─────────
 
 function drawCoin(ctx: Ctx, frame: number): void {
-  const sx = [1, 0.55, 0.14, 0.55][frame];
+  const sx = [1, 0.6, 0.3, 0.6][frame]; // the thinnest frame keeps a gold face: a pure edge read as a stick
   const dark = art.tone(PALETTE.coinRim, -0.45);
   if (sx < 0.2) {
     ctx.beginPath();
