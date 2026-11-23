@@ -330,7 +330,12 @@ async function runProfile(url: string, profile: ProfileName, seconds: number, se
       if (dbg.status === 'gameover') {
         await sleep(400); // let the game-over overlay mount before restarting
         await page.keyboard.press('Space');
-        checks.restartWorks = (await waitStatus(page, 'playing')) && (await readDbg(page)).canvases === 1;
+        // The shell says "playing" AND a gameplay scene is really running (dev builds expose inspect()).
+        const sceneRunning = await page.waitForFunction(
+          () => !window.__GAME_DEBUG__?.inspect || window.__GAME_DEBUG__.inspect().some((s) => s.status === 5 && s.objects > 0),
+          null, { timeout: 4000 },
+        ).then(() => true, () => false);
+        checks.restartWorks = (await waitStatus(page, 'playing')) && (await readDbg(page)).canvases === 1 && sceneRunning;
         dbg = await readDbg(page);
         if (!checks.restartWorks) warnings.push(`restart: status after Space = ${dbg.status}, canvases = ${dbg.canvases}`);
       }

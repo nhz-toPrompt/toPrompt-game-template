@@ -119,6 +119,16 @@ export function GameShell() {
         setStatus('levelcomplete');
       }),
       EventBus.on('dialog', (d) => setDialog(d)),
+      // A dialog answered outside the overlay (dev replays) closes it here too.
+      EventBus.on('dialog-choice', ({ id }) => setDialog((d) => (d && d.id === id ? null : d))),
+      // dev/test: __GAME_DEBUG__.startLevel / replay start a level directly from any screen.
+      EventBus.on('start-level', () => {
+        setStats({});
+        setOver(null);
+        setLevel(null);
+        setDialog(null);
+        setStatus('playing');
+      }),
       EventBus.on('toast', ({ text }) => { toast(text); }),
     ];
     return () => offs.forEach((f) => f());

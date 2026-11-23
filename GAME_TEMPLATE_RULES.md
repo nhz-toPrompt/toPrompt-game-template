@@ -142,6 +142,22 @@ export const TUNING = { gravity: 1300, player: { speed: 300, jumpVelocity: 640 }
 ```
 Speeds, gravity, spawn rates, timings (cooldowns, tween/effect durations), scoring, lives → TUNING. `check:game` errors if the file is missing or not a single exported object, or if no scene/entity imports it, and **warns** on numeric literals assigned to speed/gravity/spawn/delay/duration/score-like names or passed to `setVelocity*`, `setGravity*`, `setAcceleration*`, `setDrag*`, `setBounce*`, `delayedCall`. Layout pixels and colours may stay inline.
 
+## 9b. Level solutions — `data/solutions.ts` (required when `levels > 1`, R14)
+A playtest robot replays a scripted solution for every level; a level that can't be replayed to its end fails the build.
+```ts
+import type { SolutionStep } from '@/game/core/types';
+export const solutions: Record<number, SolutionStep[]> = { 1: [/* steps */], 2: [/* … */] };
+export const replaySeed = 'replay'; // optional: the seed this.rng uses during replays
+```
+- `at` = ms of **game time** from the moment the level's scene is created (sum of frame deltas; pauses with the game).
+- `{ at, action, down }` presses/releases left/right/up/down/action1/action2 through the touch-controls path. Release what you press.
+- `{ at, pointer: { x, y, kind: 'down' | 'move' | 'up' } }` is a real mouse event at logical **world** coordinates. Tap = down, then up 40 ms later. Drag = down, moves 16–30 ms apart, up.
+- `{ at, choice }` answers the next open dialog (`''` continues a dialog without choices); it waits until a dialog is open.
+- A level passes on its `levelComplete` (or the winning `gameOver` on the last level) within the last step + 15 s. Physics-style games get 3 attempts, others 1.
+- Level content must be deterministic (hand-made data); replays seed `this.rng` with `replaySeed` (default `'replay'`).
+- The file is imported in Node.js: plain TypeScript only (it may compute steps, e.g. a BFS over your level data), no Phaser imports.
+- Check it yourself: `pnpm replay` (dev server; `__GAME_DEBUG__.replay(n, steps)` / `startLevel(n)` / `inspect()` exist in dev builds only).
+
 ## 10. EventBus (`@/game/core/EventBus`) — you rarely need it directly
 game → shell: `ready {renderer}` · `stat {key,value}` · `game-over {score,won,stats}` · `level-complete {level,score,stats}` · `dialog {id,speaker?,text,choices?}` · `toast {text}` · `quality-changed 'high'|'low'`
 shell → game: `start-game` · `restart-game` · `next-level` · `toggle-pause boolean` · `toggle-mute boolean` · `dialog-choice {id,choiceId?}` · `touch-input {action,down}` · `set-mode 'daily'|'endless'`
@@ -156,7 +172,8 @@ Use the BaseScene helpers (`stat`, `gameOver`, `levelComplete`, `dialog`, `liste
 6. In `onUpdate`: no `this.add.*`, `this.physics.add.*`, `this.matter.add.*`, `this.make.*`, `this.text(`, `new …`, `this.tweens.add(`. (R7)
 7. Something calls `gameOver`/`levelComplete`; every `hud` key gets a `this.stat('<key>', …)`. (R8)
 8. Config validates (R9); locked files untouched (R10); tuning file (R11); pointers via worldX/worldY (R12);
-   sizes via `this.W / this.H`, never camera/scale/config/canvas/renderer sizes (R13).
+   sizes via `this.W / this.H`, never camera/scale/config/canvas/renderer sizes (R13); every level of a multi-level game has
+   a replayable solution in `data/solutions.ts` (R14).
 
 ## 12. Performance rules
 - Create everything in `onCreate`; **pool** bullets/enemies/particles (`group.get()`, `disableBody(true, true)`), never destroy/create per frame.
@@ -175,7 +192,7 @@ Use the BaseScene helpers (`stat`, `gameOver`, `levelComplete`, `dialog`, `liste
 - [ ] The screen is never completely still while playing (idle animation, ambient motion).
 
 ## 14. Commands
-`pnpm game:use <platformer|grid-puzzle|card-golf|physics-stack|story-short>` · `pnpm check:game` (+ tsc) ·
+`pnpm game:use <platformer|grid-puzzle|card-golf|physics-stack|story-short>` · `pnpm check:game` (+ tsc) · `pnpm replay` ·
 `pnpm smoke --profile all` · `pnpm smoke --profile cpu6x` · `pnpm test:camera` · `pnpm lock:foundation` (after
 intended foundation edits) · `pnpm dev:resilient` · `pnpm typecheck` · `pnpm lint` · `pnpm build`.
 
@@ -201,3 +218,6 @@ intended foundation edits) · `pnpm dev:resilient` · `pnpm typecheck` · `pnpm 
 - `startGame` refuses to run on any Phaser other than 3.90.0: `core/camera.ts` (camera/CameraManager/Tileset patches)
   ports 3.90 internals. After an upgrade: update the patches, run `pnpm test:camera`, then bump the pinned version.
 - Turbopack's persistent dev cache is opt-in (`TP_TURBO_DEV_CACHE=1`); `pnpm dev:resilient` restarts after its panic.
+- Replay/solutions (dev and test builds only, `process.env.NODE_ENV !== 'production'`): `core/replay.ts` adds `__GAME_DEBUG__.startLevel(n)`, `replay(n, steps)`, `inspect()` (scene status/flags for failure reports), and the bot helpers `input(action, down)`, `pointer(kind, x, y)`, `scene()`. `start-level` is a new shell→game event; the shell closes a dialog answered outside its overlay. `SolutionStep` lives in `core/types.ts` (not in the editable `solutions.ts`) so there is one definition. Example solutions: BFS (grid-puzzle), a seeded deal solved by DFS (card-golf), story choices, and bot recordings verified by open-loop replays (platformer, physics-stack).
+- **Bug found by the replay work:** `startFresh` stopped running scenes via each scene's `ScenePlugin.stop()`, which Phaser queues until the next step — it then shut down the scene just started, so **Pause → Restart and Play again left a dead, empty scene** while the shell said "playing". Now stops through the SceneManager. The smoke "restart works" check now also requires a running scene (`inspect()`).
+- Platformer: stacked tile rows are merged into one collider (a wall-hugging player snagged on the seam between rows), and level 2 lost three floating platforms that sat directly over pit take-offs (jumping the pit from the ground hit their underside); their coins became arcs over the pits.

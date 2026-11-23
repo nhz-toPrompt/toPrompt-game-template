@@ -65,7 +65,11 @@ export abstract class BaseScene extends Phaser.Scene {
     this._stats.clear();
     this.level = typeof data?.level === 'number' ? data.level : 1;
     const daily = gameConfig.features.dailyChallenge && this.registry.get('mode') === 'daily';
-    this.rng = createRng(daily ? `${dailySeed()}:${gameConfig.id}:${this.scene.key}:${this.level}` : randomSeed());
+    const override = this.registry.get('seedOverride') as string | null; // dev/test replays
+    this.rng = createRng(
+      override ? `${override}:${gameConfig.id}:${this.scene.key}:${this.level}`
+        : daily ? `${dailySeed()}:${gameConfig.id}:${this.scene.key}:${this.level}` : randomSeed(),
+    );
     this.onInit(data);
   }
 

@@ -50,6 +50,7 @@ export class GameScene extends BaseScene {
     const spikes = this.physics.add.staticGroup();
     let flag: Phaser.Types.Physics.Arcade.ImageWithStaticBody | null = null;
 
+    const runs: Array<{ r: number; c0: number; c1: number }> = [];
     this.grid.forEach((row, r) => {
       let runStart = -1;
       for (let c = 0; c <= row.length; c++) {
@@ -62,9 +63,7 @@ export class GameScene extends BaseScene {
           if (runStart < 0) runStart = c;
         }
         if (!solid && runStart >= 0) {
-          // One static body per horizontal run of solid tiles.
-          const zone = this.add.zone(runStart * T, r * T, (c - runStart) * T, T).setOrigin(0);
-          solids.add(zone);
+          runs.push({ r, c0: runStart, c1: c });
           runStart = -1;
         }
         const x = c * T + T / 2;
@@ -84,6 +83,18 @@ export class GameScene extends BaseScene {
           flag = this.physics.add.staticImage(x, y, 'flag').setOrigin(0.2, 1).refreshBody();
         }
       }
+    });
+    // One static body per rectangle: horizontal runs of solid tiles, merged downwards when the run below has the
+    // same span. Stacked rows as separate bodies leave seams a wall-hugging player snags on.
+    const used = new Set<number>();
+    runs.forEach((run, i) => {
+      if (used.has(i)) return;
+      let bottom = run.r;
+      for (let j = i + 1; j < runs.length; j++) {
+        const next = runs[j];
+        if (next.r === bottom + 1 && next.c0 === run.c0 && next.c1 === run.c1 && !used.has(j)) { used.add(j); bottom = next.r; }
+      }
+      solids.add(this.add.zone(run.c0 * T, run.r * T, (run.c1 - run.c0) * T, (bottom - run.r + 1) * T).setOrigin(0));
     });
     this.coinsTotal = coins.countActive();
 

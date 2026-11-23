@@ -82,6 +82,8 @@ export function startGame(parent: HTMLElement, opts: StartOptions = {}): { game:
         g.registry.set('quality', 'high');
         g.registry.set('refreshRate', 60);
         g.registry.set('mode', 'endless');
+        g.registry.set('seedOverride', null);
+        g.registry.set('startSceneKey', cfg.startScene);
       },
     },
   });
@@ -90,6 +92,10 @@ export function startGame(parent: HTMLElement, opts: StartOptions = {}): { game:
 
   const off: Array<() => void> = [];
   off.push(EventBus.on('set-mode', (mode) => game.registry.set('mode', mode)));
+  off.push(EventBus.on('start-level', ({ level, seed }) => {
+    game.registry.set('seedOverride', seed ?? null);
+    startFresh(game, cfg.startScene, level);
+  }));
   off.push(EventBus.on('start-game', () => startFresh(game, cfg.startScene)));
   off.push(EventBus.on('restart-game', () => startFresh(game, cfg.startScene)));
   off.push(EventBus.on('toggle-pause', (paused) => {
@@ -137,11 +143,14 @@ export function startGame(parent: HTMLElement, opts: StartOptions = {}): { game:
 }
 
 /** Stop every running gameplay scene (not 'Boot') and start the first one fresh. */
-function startFresh(game: Phaser.Game, key: string) {
+function startFresh(game: Phaser.Game, key: string, level = 1) {
   if (!game.loop.running) game.loop.wake();
   sound.setPaused(false);
+  // Stop through the SceneManager, not each scene's ScenePlugin: ScenePlugin.stop() is queued until the next
+  // step, so it would shut down the scene we are about to start (a dead, empty scene after Restart/Play again).
+  // SceneManager.stop/start run immediately outside a game step and are queued in order inside one.
   game.scene.getScenes(false).forEach((s) => {
-    if (s.scene.key !== 'Boot' && (s.scene.isActive() || s.scene.isPaused() || s.scene.isSleeping())) s.scene.stop();
+    if (s.scene.key !== 'Boot' && (s.scene.isActive() || s.scene.isPaused() || s.scene.isSleeping())) game.scene.stop(s.scene.key);
   });
-  game.scene.start(key, { level: 1, score: 0 });
+  game.scene.start(key, { level, score: 0 });
 }

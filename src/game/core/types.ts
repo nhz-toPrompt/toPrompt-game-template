@@ -44,6 +44,20 @@ export type GameEvents = {
   'dialog-choice': { id: string; choiceId?: string };
   'touch-input': { action: Action; down: boolean };
   'set-mode': 'daily' | 'endless';  // sent before 'start-game' when features.dailyChallenge
+  // dev/test (__GAME_DEBUG__.startLevel / replay): start the start scene at this level
+  'start-level': { level: number; seed?: string | null };
   // shell-internal (mirrored to __GAME_DEBUG__.status)
   'status': GameStatus;
 };
+
+/**
+ * One timed input of a level solution (src/game/data/solutions.ts), replayed by __GAME_DEBUG__.replay.
+ * `at` = ms of game time from the level start.
+ *  - action: pressed/released through the same path as the on-screen touch controls
+ *  - pointer: logical WORLD coordinates (converted to a real mouse event on the canvas)
+ *  - choice: answers the next open dialog with this choice id ('' = continue a dialog without choices)
+ */
+export type SolutionStep =
+  | { at: number; action: Action; down: boolean }
+  | { at: number; pointer: { x: number; y: number; kind: 'down' | 'move' | 'up' } }
+  | { at: number; choice: string };

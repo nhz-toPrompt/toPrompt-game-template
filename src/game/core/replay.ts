@@ -1,0 +1,141 @@
+/**
+ * Dev/test-only level replay: __GAME_DEBUG__.startLevel(n) and __GAME_DEBUG__.replay(n, steps). LOCKED.
+ *
+ * Steps are fed on the GAME clock (sum of frame deltas, the same deltas physics sees), not wall-clock time:
+ *  - action  → EventBus 'touch-input' (the exact path the on-screen touch controls use)
+ *  - pointer → a real mouse event on the canvas at the screen position of the logical WORLD point
+ *  - choice  → 'dialog-choice' for the next open dialog ('' = continue a dialog without choices)
+ * Resolves { completed, ms, reason } on that level's levelComplete / a winning gameOver (completed), a losing
+ * gameOver, or a timeout.
+ */
+import * as Phaser from 'phaser';
+import { EventBus } from './EventBus';
+import type { Action, SolutionStep } from './types';
+
+export interface ReplayOptions {
+  /** Seed for this.rng (deterministic deals/boards). Default 'replay'. */
+  seed?: string;
+  /** Game-time limit. Default: last step + 15 s. */
+  timeoutMs?: number;
+}
+export interface ReplayResult { completed: boolean; ms: number; reason: string }
+
+export interface SceneState { key: string; status: number; level?: number; ended?: boolean; frozen?: boolean; objects: number }
+
+export interface ReplayApi {
+  startLevel(n: number, opts?: { seed?: string }): void;
+  /** Active (non-Boot) scenes and their BaseScene flags — attached to playtest failure reports. */
+  inspect(): SceneState[];
+  /** Press/release an action through the touch-controls path (for solution-recording bots). */
+  input(action: Action, down: boolean): void;
+  /** The active gameplay scene (dev tooling only). */
+  scene(): Phaser.Scene | undefined;
+  /** A mouse event at logical WORLD coordinates (same conversion as replay pointer steps). */
+  pointer(kind: 'down' | 'move' | 'up', x: number, y: number): void;
+  replay(n: number, steps: SolutionStep[], opts?: ReplayOptions): Promise<ReplayResult>;
+}
+
+const WALL_LIMIT_FACTOR = 4; // safety net if the game clock stalls (e.g. paused)
+
+export function createReplayApi(game: Phaser.Game): ReplayApi {
+  let running: (() => void) | null = null;
+
+  const startLevel = (n: number, opts: { seed?: string } = {}) => {
+    EventBus.emit('start-level', { level: n, seed: opts.seed ?? null });
+  };
+
+  const activeScene = (): Phaser.Scene | undefined =>
+    game.scene.getScenes(true).filter((s) => s.scene.key !== 'Boot').pop();
+
+  /** World point → mouse event on the canvas (through the active scene's main camera). */
+  const pointerEvent = (kind: 'down' | 'move' | 'up', x: number, y: number) => {
+    const scene = activeScene();
+    if (!scene) return;
+    const cam = scene.cameras.main;
+    const matrix = (cam as unknown as { matrix: Phaser.GameObjects.Components.TransformMatrix }).matrix;
+    const p = matrix.transformPoint(x - cam.scrollX, y - cam.scrollY, { x: 0, y: 0 });
+    const canvas = game.canvas;
+    const r = canvas.getBoundingClientRect();
+    const clientX = r.left + (p.x * r.width) / canvas.width;
+    const clientY = r.top + (p.y * r.height) / canvas.height;
+    const type = kind === 'down' ? 'mousedown' : kind === 'up' ? 'mouseup' : 'mousemove';
+    const init: MouseEventInit = { clientX, clientY, button: 0, buttons: kind === 'up' ? 0 : 1, bubbles: true, cancelable: true, view: window };
+    canvas.dispatchEvent(new MouseEvent(type, init));
+    if (kind === 'up') window.dispatchEvent(new MouseEvent('mouseup', init));
+  };
+
+  const replay = (n: number, steps: SolutionStep[], opts: ReplayOptions = {}): Promise<ReplayResult> => {
+    running?.();
+    const ordered = [...steps].sort((a, b) => a.at - b.at);
+    const lastAt = ordered.length ? ordered[ordered.length - 1].at : 0;
+    const limit = opts.timeoutMs ?? lastAt + 15_000;
+
+    return new Promise<ReplayResult>((resolve) => {
+      let elapsed = 0;
+      let next = 0;
+      let started = false;
+      let pendingDialog: string | null = null;
+      const held = new Set<Action>();
+      const wallStart = performance.now();
+      const offs: Array<() => void> = [];
+
+      const finish = (completed: boolean, reason: string) => {
+        offs.forEach((f) => f());
+        game.events.off(Phaser.Core.Events.PRE_STEP, tick);
+        held.forEach((a) => EventBus.emit('touch-input', { action: a, down: false }));
+        running = null;
+        resolve({ completed, ms: Math.round(elapsed), reason });
+      };
+      running = () => finish(false, 'replaced by another replay');
+
+      offs.push(EventBus.on('dialog', (d) => { pendingDialog = d.id; }));
+      offs.push(EventBus.on('dialog-choice', ({ id }) => { if (id === pendingDialog) pendingDialog = null; }));
+      offs.push(EventBus.on('level-complete', (p) => { if (started && p.level === n) finish(true, 'level-complete'); }));
+      offs.push(EventBus.on('game-over', (p) => { if (started) finish(p.won, p.won ? 'game-over (won)' : 'game-over (lost)'); }));
+
+      function tick(_time: number, delta: number) {
+        if (!started) return;
+        elapsed += delta;
+        while (next < ordered.length && ordered[next].at <= elapsed) {
+          const s = ordered[next];
+          if ('choice' in s) {
+            if (!pendingDialog) break; // wait for the dialog to open
+            const id = pendingDialog;
+            pendingDialog = null;
+            EventBus.emit('dialog-choice', { id, choiceId: s.choice === '' ? undefined : s.choice });
+          } else if ('action' in s) {
+            if (s.down) held.add(s.action); else held.delete(s.action);
+            EventBus.emit('touch-input', { action: s.action, down: s.down });
+          } else {
+            pointerEvent(s.pointer.kind, s.pointer.x, s.pointer.y);
+          }
+          next++;
+        }
+        if (elapsed > limit) finish(false, `timeout after ${Math.round(elapsed)} ms game time (${next}/${ordered.length} steps fed)`);
+        else if (performance.now() - wallStart > limit * WALL_LIMIT_FACTOR) finish(false, 'wall-clock timeout (game clock stalled?)');
+      }
+      game.events.on(Phaser.Core.Events.PRE_STEP, tick);
+
+      // Start the clock when the level's scene has been created.
+      const startScene = game.scene.getScenes(false).find((s) => s.scene.key !== 'Boot' && s.scene.key === (game.registry.get('startSceneKey') as string));
+      const onCreate = () => { started = true; };
+      if (startScene) {
+        startScene.events.once(Phaser.Scenes.Events.CREATE, onCreate);
+        offs.push(() => startScene.events.off(Phaser.Scenes.Events.CREATE, onCreate));
+      } else {
+        started = true;
+      }
+      startLevel(n, { seed: opts.seed ?? 'replay' });
+    });
+  };
+
+  const inspect = (): SceneState[] =>
+    game.scene.getScenes(false).filter((s) => s.scene.key !== 'Boot' && s.sys.settings.status > 0).map((s) => {
+      const b = s as unknown as { level?: number; ended?: boolean; fx?: { frozen?: boolean } };
+      return { key: s.scene.key, status: s.sys.settings.status, level: b.level, ended: b.ended, frozen: b.fx?.frozen, objects: s.children?.length ?? 0 };
+    });
+
+  const input = (action: Action, down: boolean) => EventBus.emit('touch-input', { action, down });
+
+  return { startLevel, replay, inspect, input, scene: activeScene, pointer: pointerEvent };
+}

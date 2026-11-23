@@ -1,7 +1,7 @@
 /**
  * pnpm check:game — static checks for AI-written game code (src/game minus core, and examples/*).
  * Prints `file:line rule message`; exits 1 on any error. Warnings are printed but don't fail.
- * Also runs `tsc --noEmit` (skip with --no-typecheck).
+ * Also runs `tsc --noEmit` (skip with --no-typecheck). --json prints one machine-readable object instead.
  *
  * Rules
  *  R1  no http(s):// URLs (except the SVG namespace)
@@ -17,6 +17,7 @@
  *  R11 tuning: data/tuning.ts exports one const object, scenes/entities import it; warn on
  *      numeric literals for speed/gravity/spawn/timing/score values in scenes and entities
  *  R12 pointers are read with worldX/worldY, not x/y (canvas is rendered at renderScale)
+ *  R14 multi-level games (levels > 1) have data/solutions.ts with a replayable solution for every level
  *  R13 no size/position APIs that return canvas px at renderScale 2 (measured with /dev-harness/camera):
  *      camera x/y/width/height/centerX/centerY, scale.width/height/gameSize/baseSize/displayScale,
  *      game.config.width/height, game.canvas.width/height, sys.canvas.*, renderer.width/height
@@ -283,7 +284,7 @@ async function checkRoot(root: string) {
 
   // R9: config validation (import it)
   const cfgFile = join(root, 'game.config.ts');
-  type Cfg = { startScene: string; hud: Array<{ key: string }> };
+  type Cfg = { startScene: string; hud: Array<{ key: string }>; levels: number };
   let cfg = null as Cfg | null;
   if (!existsSync(cfgFile)) err('R9', cfgFile, 1, 'game.config.ts is missing');
   else {
@@ -309,6 +310,31 @@ async function checkRoot(root: string) {
   for (const h of cfg?.hud ?? []) {
     const re = new RegExp(`\\.stat\\(\\s*['"\`]${h.key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}['"\`]`);
     if (!sceneText.some(({ t }) => re.test(t))) err('R8', cfgFile, 1, `hud key "${h.key}" is never updated — call this.stat('${h.key}', value)`);
+  }
+
+  // R14: level solutions (replayed by the playtest) for every level of a multi-level game
+  if (cfg && cfg.levels > 1) {
+    const solFile = join(root, 'data', 'solutions.ts');
+    if (!existsSync(solFile)) {
+      err('R14', solFile, 1, `levels is ${cfg.levels}: data/solutions.ts must export \`solutions\` with an entry for every level (1..${cfg.levels})`);
+    } else {
+      const sf = parse(solFile);
+      let keys: number[] | null = null;
+      visit(sf, (n) => {
+        if (!ts.isVariableDeclaration(n) || n.name.getText(sf) !== 'solutions' || !n.initializer) return;
+        let init: ts.Expression = n.initializer;
+        while (ts.isAsExpression(init) || ts.isSatisfiesExpression(init) || ts.isParenthesizedExpression(init)) init = init.expression;
+        if (ts.isObjectLiteralExpression(init)) {
+          keys = init.properties.map((p) => (p.name ? Number(p.name.getText(sf).replace(/['"]/g, '')) : NaN)).filter((k) => Number.isInteger(k));
+        }
+      });
+      const found = keys as number[] | null;
+      if (!found) err('R14', solFile, 1, 'data/solutions.ts must `export const solutions: Record<number, SolutionStep[]> = { 1: [...], 2: [...] }` (an object literal)');
+      else {
+        const missing = Array.from({ length: cfg.levels }, (_, i) => i + 1).filter((l) => !found.includes(l));
+        if (missing.length) err('R14', solFile, 1, `no solution for level(s) ${missing.join(', ')} — every level 1..${cfg.levels} needs one`);
+      }
+    }
   }
 
   // R11: tuning
@@ -399,6 +425,14 @@ async function main() {
 
   const order = (i: Issue) => (i.level === 'error' ? 0 : 1);
   issues.sort((a, b) => order(a) - order(b) || a.file.localeCompare(b.file) || a.line - b.line);
+  if (process.argv.includes('--json')) {
+    // Machine-readable mode (the generator's ⑤ checks): one JSON object on stdout, same exit code rules.
+    let typecheck: boolean | null = null;
+    if (!noTypecheck) typecheck = spawnSync('pnpm', ['exec', 'tsc', '--noEmit'], { cwd: ROOT, stdio: 'ignore' }).status === 0;
+    const errorCount = issues.filter((i) => i.level === 'error').length;
+    console.log(JSON.stringify({ roots: roots.length, errors: errorCount, warnings: issues.length - errorCount, typecheck, issues }));
+    process.exit(errorCount > 0 || typecheck === false ? 1 : 0);
+  }
   for (const i of issues) console.log(`${i.file}:${i.line} ${i.rule} ${i.level === 'warn' ? 'warning: ' : ''}${i.msg}`);
   const errors = issues.filter((i) => i.level === 'error').length;
   const warnings = issues.length - errors;

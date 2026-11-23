@@ -6,6 +6,7 @@ import { EventBus } from './EventBus';
 import type { GameStatus, Quality, RendererKind } from './types';
 import { gameConfig } from '../game.config';
 import { sound } from './soundSynth';
+import { createReplayApi, type ReplayApi } from './replay';
 
 export interface GameDebug {
   game: string;
@@ -21,6 +22,13 @@ export interface GameDebug {
   canvases: () => number;
   /** AudioContext state: 'none' until the first gesture, then 'running'. */
   audio: () => string;
+  /** Dev/test builds only: start a level directly; replay a level solution on the game clock. */
+  startLevel?: ReplayApi['startLevel'];
+  replay?: ReplayApi['replay'];
+  inspect?: ReplayApi['inspect'];
+  input?: ReplayApi['input'];
+  scene?: ReplayApi['scene'];
+  pointer?: ReplayApi['pointer'];
 }
 
 declare global {
@@ -42,6 +50,7 @@ export function installDebug(game: Phaser.Game): () => void {
     canvases: () => document.querySelectorAll('canvas').length,
     audio: () => sound.state,
   };
+  if (process.env.NODE_ENV !== 'production') Object.assign(dbg, createReplayApi(game));
   window.__GAME_DEBUG__ = dbg;
 
   // Count every EventBus event by name.
