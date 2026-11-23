@@ -25,10 +25,10 @@ pnpm gen:ui        # → http://127.0.0.1:4600
 ```
 
 - **New game:** paste any prompt (no shell quoting), press Generate. Triage questions appear as a form (defaults pre-selected).
-- **Live view:** the pipeline (triage → plan → config → code → checks → fixer → playtest → result) with per-step time,
+- **Live view:** the pipeline (triage → plan → config → code → checks → fixer → playtest → looks → result) with per-step time,
   the same log lines as the terminal, cost by step, files as they are written, every check error per round and what each
-  fix round changed (and whether it was undone), smoke checks and level replays, screenshots, and every AI call
-  (tokens, cost, raw request/response JSON).
+  fix round changed (and whether it was undone), smoke checks and level replays, the looks review (scores, problems,
+  gameplay screenshots before and after the art fix), screenshots, and every AI call (tokens, cost, raw request/response JSON).
 - **Stop run:** cancels the AI call in flight and kills running checks/playtests; the run ends as `cancelled`.
 - **Build anyway:** on a run triage marked unsupported, starts a new run of the same prompt that overrides the verdict;
   the plan builds the closest single-player 2D version and lists what it changed in its choices (CLI: `--force`).
@@ -68,6 +68,7 @@ In single-run mode triage questions are asked in the terminal (Enter = default).
 | ⑤ | Checks: restore locked files, `tsc --noEmit`, `check:game --json` | none | `steps/checks.ts` | `game_checks` (+ restore from `foundation.lock.json`) |
 | ⑥ | Fixer: static rounds Haiku, Haiku, Sonnet (a round that adds errors is undone); runtime rounds Sonnet (≤2), with per-input replay traces | Haiku → Sonnet | `steps/fixer.ts`, `prompts/fix.md` | like `validate_and_fix` (deterministic first, Haiku, Sonnet fallback) |
 | ⑦ | Playtest: dev server → smoke `normal` → replay every level solution | none | `steps/playtest.ts` (uses `pnpm smoke`, `pnpm replay`) | the convergence gate after delivery |
+| ⑦b | Looks: an art director reviews 2 gameplay screenshots from the smoke test against rules §8b and the plan's art direction (scores /20 + concrete problems); if anything is major or scores ≤ 3, one art-fix call redraws art/ (scenes/entities only for layers, scale, particles), then checks + playtest again. Kept only if every proof still passes and a second review scores at least as high; otherwise the verified files are put back. Never changes the playable verdict. `--no-looks` / UI checkbox turns it off (~$0.30 when it fixes) | Sonnet (vision) | `steps/looks.ts`, `prompts/looks-*.md` | a node after the playtest gate, with an undo edge |
 | ⑧ | Report: `runs/<id>/report.json` | none | `run.ts` | final state / `project_traces` |
 
 Porting rules the code already follows:
@@ -102,7 +103,8 @@ the call logs).
 | `plan.json` | the full game plan |
 | `calls/NN-<step>.json` | every request (system, user, tool schema) and response (content, usage, stop reason) — how prompts get improved |
 | `events.jsonl` | the event stream with timestamps |
-| `smoke-r<N>.json`, `replay-r<N>.json` | playtest reports per round |
+| `smoke-r<N>.json`, `replay-r<N>.json` | playtest reports per round (`r looks` = the re-test after the art fix) |
+| `shots/r<N>/look-1.jpg`, `look-2.jpg` | gameplay screenshots the looks review saw |
 | `start-screen.png` | with `--screens` |
 | `app/` | the generated app (source kept; `node_modules`/`.next` removed unless `--keep`) |
 

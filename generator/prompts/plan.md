@@ -50,6 +50,6 @@ Triage result:
 Answers to the clarifying questions (defaults where the user did not answer):
 {{answers}}
 
-Reference: a finished game of the same style on this foundation (config and file list only, for scale and conventions):
+Reference: finished games of the same style on this foundation (config and file list only, for scale and conventions; the programmer later gets the full code of the one that matches your control scheme):
 {{example}}
 {{override}}

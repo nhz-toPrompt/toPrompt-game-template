@@ -35,7 +35,7 @@ export function codeSystem(ctx: RunContext, plan: GamePlan): SystemPart[] {
   const common = loadPrompt('code-common').system;
   return [
     { text: rulesDoc(ctx.repoRoot), cache: true },
-    { text: `${common}\n\n${exampleFiles(ctx.repoRoot, plan.config.style)}`, cache: true },
+    { text: `${common}\n\n${exampleFiles(ctx.repoRoot, plan.config.style, plan.config.controls.scheme)}`, cache: true },
     { text: `# The game plan (your spec)\n\n\`\`\`json\n${JSON.stringify(plan, null, 2)}\n\`\`\``, cache: true },
   ];
 }

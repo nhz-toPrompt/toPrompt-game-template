@@ -39,7 +39,7 @@ src/game/core/           main, BaseScene, camera, controls, art, fx, soundSynth,
                          settings, rng, quality, renderer, debug, EventBus, types, configSchema, GameCanvas,
                          dev/ (camera conformance + stress harnesses, served at /dev-harness/* in dev only)
 src/game/game.config.ts  + scenes/ entities/ data/ art/                                          EDITABLE (AI)
-examples/                platformer · grid-puzzle · card-golf · physics-stack · story-short (reference games)
+examples/                platformer · grid-puzzle · card-golf · physics-stack · bike-trials · story-short (reference games)
 scripts/                 use-example · check-game · smoke · test-camera · lock-foundation · dev-resilient
 ```
 
@@ -47,16 +47,20 @@ scripts/                 use-example · check-game · smoke · test-camera · lo
 
 | Example | Style | Shows |
 |---|---|---|
-| `platformer` (default) | action, Arcade, `dpad+1`, landscape | 2 tile-array levels, camera follow, pixel art, coins/slimes/spikes/flag, coyote time + jump buffer |
+| `platformer` (default) | action, Arcade, `dpad+1`, landscape | 2 tile-array levels, camera follow, shaded vector art (canvas spritesheets, seamless tiles, 3 parallax layers), coins/slimes/spikes/flag, coyote time + jump buffer |
 | `grid-puzzle` | grid, no physics, `swipe`, portrait | Sokoban, 3 BFS-verified levels, 90 ms tweens, undo/restart, input buffering |
 | `card-golf` | pointer, no physics, `pointer`, portrait | Golf solitaire with SVG cards, seeded deal (Daily/Endless), streak scoring |
 | `physics-stack` | physics, Matter, `pointer`, landscape | Drag-and-throw stones to topple idols off 3 towers, impact sounds/dust, settle detection |
+| `bike-trials` | physics, Matter, `dpad`, landscape | "Dune Rider": dirt bike on spring-suspension wheels, gas/brake/lean, flips, 3 desert tracks from smoothed curves with kickers and rocks, checkpoints, helmet-touch crashes, vector art with 3 parallax layers and a projected shadow |
 | `story-short` | story, no physics, `none`, landscape | "The Lantern Keeper": ~5 min branching dialogue over 4 location scenes, items/courage, 4 endings |
 
 ### Adding an example
 1. Create `examples/<name>/` with `game.config.ts`, `scenes/index.ts` (Boot first), and `data/tuning.ts`
    (+ `entities/`, `art/` as needed). Import the foundation via `@/game/core/...`, your own files relatively.
 2. `pnpm check:game` (examples are checked in place), then `pnpm game:use <name> && pnpm smoke --profile all`.
+3. Examples are what generated games copy, art included: draw them to the art bar in `GAME_TEMPLATE_RULES.md` §8b.
+   The generator picks the reference per style in `generator/examples.ts` (physics: `bike-trials` for d-pad games,
+   `physics-stack` for pointer games).
 
 Online add-ons (leaderboard, daily board, cloud save, accounts) are reserved in `game.config.addons` and will plug in
 through `core/` (the storage API is already async).
