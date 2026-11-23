@@ -304,11 +304,33 @@ async function runProfile(url: string, profile: ProfileName, seconds: number, se
       input = inputLoop(page, scheme ?? 'dpad+1', createRng(seed));
       await startSampler(page);
       await sleep(WARMUP_MS);
-      // Two canvas screenshots 1 s apart must differ (the game is alive).
-      const shotA = await page.locator('canvas').screenshot();
-      await sleep(1000);
-      const shotB = await page.locator('canvas').screenshot();
-      checks.canvasChanges = !shotA.equals(shotB);
+      // Two canvas screenshots 1 s apart must differ (the game is alive) — taken while the game is being played.
+      // If random input already finished a level or the game (a level-complete / game-over screen is a legitimate
+      // still image), continue with Space (that also checks Next level / Play again) and retake the pair.
+      // A pair that ends on such a screen is retaken; a pair taken entirely while playing is the verdict.
+      const status = () => page.evaluate(() => window.__GAME_DEBUG__?.status);
+      let shotA: Buffer = Buffer.alloc(0);
+      let shotB: Buffer = Buffer.alloc(0);
+      checks.canvasChanges = false;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const st = await status();
+        if (st === 'levelcomplete' || st === 'gameover') {
+          await sleep(400); // let the overlay mount
+          await page.keyboard.press('Space');
+          const ok = await waitStatus(page, 'playing');
+          if (st === 'levelcomplete') checks.nextLevel = ok;
+          else checks.restartWorks = ok;
+          if (!ok) break;
+          await sleep(300);
+        }
+        const sA = await status();
+        shotA = await page.locator('canvas').screenshot();
+        await sleep(1000);
+        shotB = await page.locator('canvas').screenshot();
+        const sB = await status();
+        checks.canvasChanges = !shotA.equals(shotB);
+        if (sA === 'playing' && sB === 'playing') break;
+      }
       writeFileSync(join(artifacts, `${profile}-a.png`), shotA);
       writeFileSync(join(artifacts, `${profile}-b.png`), shotB);
       await stopSampler(page, 0);
@@ -324,7 +346,7 @@ async function runProfile(url: string, profile: ProfileName, seconds: number, se
       checks.oneCanvas = dbg.canvases === 1;
       if (dbg.status === 'levelcomplete') {
         await page.keyboard.press('Space');
-        checks.nextLevel = await waitStatus(page, 'playing');
+        checks.nextLevel = checks.nextLevel !== false && (await waitStatus(page, 'playing'));
         dbg = await readDbg(page);
       }
       if (dbg.status === 'gameover') {
@@ -335,7 +357,7 @@ async function runProfile(url: string, profile: ProfileName, seconds: number, se
           () => !window.__GAME_DEBUG__?.inspect || window.__GAME_DEBUG__.inspect().some((s) => s.status === 5 && s.objects > 0),
           null, { timeout: 4000 },
         ).then(() => true, () => false);
-        checks.restartWorks = (await waitStatus(page, 'playing')) && (await readDbg(page)).canvases === 1 && sceneRunning;
+        checks.restartWorks = checks.restartWorks !== false && (await waitStatus(page, 'playing')) && (await readDbg(page)).canvases === 1 && sceneRunning;
         dbg = await readDbg(page);
         if (!checks.restartWorks) warnings.push(`restart: status after Space = ${dbg.status}, canvases = ${dbg.canvases}`);
       }
