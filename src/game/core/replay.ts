@@ -6,7 +6,9 @@
  *  - pointer → a real mouse event on the canvas at the screen position of the logical WORLD point
  *  - choice  → 'dialog-choice' for the next open dialog ('' = continue a dialog without choices)
  * Resolves { completed, ms, reason } on that level's levelComplete / a winning gameOver (completed), a losing
- * gameOver, or a timeout.
+ * gameOver, or a timeout. A failed replay also returns a trace: the game state before each new input and at the
+ * end (HUD stats + the visible sprites by texture with world positions, or the scene's own debugState() if it
+ * has one), so a fixer can see where the game diverged from the solution.
  */
 import * as Phaser from 'phaser';
 import { EventBus } from './EventBus';
@@ -18,7 +20,14 @@ export interface ReplayOptions {
   /** Game-time limit. Default: last step + 15 s. */
   timeoutMs?: number;
 }
-export interface ReplayResult { completed: boolean; ms: number; reason: string }
+export interface TraceEntry {
+  /** Inputs fed so far (the last few), e.g. "up, up, left". */
+  after: string;
+  /** Game time (ms). */
+  t: number;
+  state: unknown;
+}
+export interface ReplayResult { completed: boolean; ms: number; reason: string; trace?: TraceEntry[] }
 
 export interface SceneState { key: string; status: number; level?: number; ended?: boolean; frozen?: boolean; objects: number }
 
@@ -36,6 +45,39 @@ export interface ReplayApi {
 }
 
 const WALL_LIMIT_FACTOR = 4; // safety net if the game clock stalls (e.g. paused)
+const TRACE_MAX = 30;
+const GROUP_MAX = 12;
+
+/** Compact, JSON-safe state of a scene for replay traces. */
+function describeScene(scene: Phaser.Scene | undefined, stats: Record<string, string | number>): unknown {
+  if (!scene) return { scene: null, stats };
+  const custom = (scene as unknown as { debugState?: () => unknown }).debugState;
+  if (typeof custom === 'function') {
+    try { return { scene: scene.scene.key, stats, state: JSON.parse(JSON.stringify(custom.call(scene) ?? null)) }; }
+    catch (e) { return { scene: scene.scene.key, stats, debugStateError: String(e) }; }
+  }
+  const groups: Record<string, string[]> = {};
+  const texts: string[] = [];
+  const visit = (list: Phaser.GameObjects.GameObject[]) => {
+    for (const o of list) {
+      const g = o as Phaser.GameObjects.GameObject & { visible?: boolean; alpha?: number; list?: Phaser.GameObjects.GameObject[]; texture?: Phaser.Textures.Texture; text?: string; getWorldTransformMatrix?: () => Phaser.GameObjects.Components.TransformMatrix; x?: number; y?: number };
+      if (g.visible === false || g.alpha === 0) continue;
+      if (o instanceof Phaser.GameObjects.Particles.ParticleEmitter) continue;
+      if (Array.isArray(g.list)) { visit(g.list); continue; } // containers
+      if (typeof g.text === 'string') { if (texts.length < 8 && g.text.trim()) texts.push(g.text.slice(0, 40)); continue; }
+      if (!g.texture || g.texture.key === '__DEFAULT' || g.texture.key === '__WHITE') continue;
+      const m = g.getWorldTransformMatrix?.();
+      const x = Math.round(m ? m.tx : g.x ?? 0);
+      const y = Math.round(m ? m.ty : g.y ?? 0);
+      (groups[g.texture.key] ??= []).push(`${x},${y}`);
+    }
+  };
+  visit(scene.children.list);
+  const sprites: Record<string, string[] | string> = {};
+  // Smallest groups first: the player, enemies and crates come before tiles and decoration.
+  for (const [k, v] of Object.entries(groups).sort((a, b) => a[1].length - b[1].length)) sprites[k] = v.length > GROUP_MAX ? `×${v.length}` : v;
+  return { scene: scene.scene.key, stats, sprites, texts };
+}
 
 export function createReplayApi(game: Phaser.Game): ReplayApi {
   let running: (() => void) | null = null;
@@ -78,16 +120,25 @@ export function createReplayApi(game: Phaser.Game): ReplayApi {
       const held = new Set<Action>();
       const wallStart = performance.now();
       const offs: Array<() => void> = [];
+      const stats: Record<string, string | number> = {};
+      const fed: string[] = [];
+      const trace: TraceEntry[] = [];
+      const snap = () => {
+        if (trace.length >= TRACE_MAX) return;
+        trace.push({ after: fed.slice(-6).join(', ') || '(nothing yet)', t: Math.round(elapsed), state: describeScene(activeScene(), { ...stats }) });
+      };
 
       const finish = (completed: boolean, reason: string) => {
+        if (!completed && started) { if (trace.length >= TRACE_MAX) trace.pop(); snap(); }
         offs.forEach((f) => f());
         game.events.off(Phaser.Core.Events.PRE_STEP, tick);
         held.forEach((a) => EventBus.emit('touch-input', { action: a, down: false }));
         running = null;
-        resolve({ completed, ms: Math.round(elapsed), reason });
+        resolve({ completed, ms: Math.round(elapsed), reason, ...(completed ? {} : { trace }) });
       };
       running = () => finish(false, 'replaced by another replay');
 
+      offs.push(EventBus.on('stat', ({ key, value }) => { stats[key] = value; }));
       offs.push(EventBus.on('dialog', (d) => { pendingDialog = d.id; }));
       offs.push(EventBus.on('dialog-choice', ({ id }) => { if (id === pendingDialog) pendingDialog = null; }));
       offs.push(EventBus.on('level-complete', (p) => { if (started && p.level === n) finish(true, 'level-complete'); }));
@@ -98,6 +149,9 @@ export function createReplayApi(game: Phaser.Game): ReplayApi {
         elapsed += delta;
         while (next < ordered.length && ordered[next].at <= elapsed) {
           const s = ordered[next];
+          // Trace: the state just before each new input (= the result of the inputs so far).
+          const label = 'choice' in s ? `choice ${s.choice || '(continue)'}` : 'action' in s ? (s.down ? s.action : null) : s.pointer.kind === 'down' ? `tap ${Math.round(s.pointer.x)},${Math.round(s.pointer.y)}` : null;
+          if (label && !('choice' in s && !pendingDialog)) { if (fed.length) snap(); fed.push(label); }
           if ('choice' in s) {
             if (!pendingDialog) break; // wait for the dialog to open
             const id = pendingDialog;

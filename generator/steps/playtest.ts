@@ -15,7 +15,7 @@ export interface SmokeSummary {
 }
 export interface ReplaySummary {
   pass: boolean;
-  levels: Array<{ level: number; completed: boolean; attempts: number; reasons: string[] }>;
+  levels: Array<{ level: number; completed: boolean; attempts: number; reasons: string[]; trace?: Array<{ after: string; t: number; state: unknown }> }>;
   errors: string[];
   debug?: unknown;
 }
@@ -70,10 +70,10 @@ function readSmoke(file: string): SmokeSummary | null {
 
 function readReplay(file: string, required: boolean): ReplaySummary | null {
   if (!existsSync(file)) return { pass: !required, levels: [], errors: ['replay produced no report'] };
-  const j = JSON.parse(readFileSync(file, 'utf8')) as { passed: boolean; levels: Array<{ level: number; completed: boolean; attempts: number; results: Array<{ reason: string }>; debug?: unknown }>; errors: string[]; note?: string };
+  const j = JSON.parse(readFileSync(file, 'utf8')) as { passed: boolean; levels: Array<{ level: number; completed: boolean; attempts: number; results: Array<{ reason: string; trace?: Array<{ after: string; t: number; state: unknown }> }>; debug?: unknown }>; errors: string[]; note?: string };
   return {
     pass: j.passed,
-    levels: j.levels.map((l) => ({ level: l.level, completed: l.completed, attempts: l.attempts, reasons: l.results.map((r) => r.reason) })),
+    levels: j.levels.map((l) => ({ level: l.level, completed: l.completed, attempts: l.attempts, reasons: l.results.map((r) => r.reason), trace: l.completed ? undefined : l.results[l.results.length - 1]?.trace })),
     errors: j.errors.concat(j.note ? [j.note] : []),
     debug: j.levels.filter((l) => !l.completed).map((l) => ({ level: l.level, debug: l.debug })),
   };
@@ -103,6 +103,18 @@ function buildReport(smoke: SmokeSummary | null, replay: ReplaySummary | null, d
     for (const l of replay.levels.filter((x) => !x.completed)) out.push(`- replay level ${l.level}: not completed after ${l.attempts} attempt(s): ${l.reasons.join(' | ')}`);
     for (const e of replay.errors.slice(0, 6)) out.push(`- replay error: ${e.slice(0, 600)}`);
     if (replay.debug) out.push(`- game state when the replay failed: ${JSON.stringify(replay.debug).slice(0, 1500)}`);
+    // Per-input traces of the first failed levels: where the game diverged from what the solution expects.
+    for (const l of replay.levels.filter((x) => !x.completed && x.trace?.length).slice(0, 3)) {
+      const lines = [`- replay trace, level ${l.level} (game state before each new input and at the end; sprites = texture → world x,y; ×N = count only):`];
+      let size = 0;
+      for (const e of l.trace!) {
+        const line = `    after [${e.after}] @${e.t}ms: ${JSON.stringify(e.state).slice(0, 500)}`;
+        if (size + line.length > 4000) { lines.push('    … (trace cut)'); break; }
+        lines.push(line);
+        size += line.length;
+      }
+      out.push(lines.join('\n'));
+    }
   }
   const compile = devLog.split('\n').filter((l) => /error|Error|⨯/.test(l)).slice(-8).join('\n');
   if (compile && out.length) out.push(`- dev server log (errors):\n${compile.slice(0, 2000)}`);

@@ -43,6 +43,8 @@ export interface RunReport {
   failure: string | null;
   firstTry: boolean;
   fixerRounds: { static: number; runtime: number };
+  /** Fix rounds that made things worse and were undone. */
+  undoneRounds: Array<{ kind: 'static'; round: number; before: number; after: number }>;
   errorRulesSeen: Record<string, number>;
   lastErrors: CheckError[];
   lockedRestored: string[];
@@ -75,7 +77,7 @@ export async function runOne(req: RunRequest, options: RunOptions, onEvent?: (e:
 
   const report: RunReport = {
     id, testId: req.testId, label: req.label, prompt: req.prompt, status: 'error', failedStep: null, failure: null, firstTry: false,
-    fixerRounds: { static: 0, runtime: 0 }, errorRulesSeen: {}, lastErrors: [], lockedRestored: [],
+    fixerRounds: { static: 0, runtime: 0 }, undoneRounds: [], errorRulesSeen: {}, lastErrors: [], lockedRestored: [],
     cost: { totalUsd: 0, byStep: {} }, times: { t_startScreen: null, t_playable: null, total: 0 },
     triage: null, plan: null, choices: [], playtest: null, startedAt: new Date().toISOString(),
   };
@@ -90,14 +92,29 @@ export async function runOne(req: RunRequest, options: RunOptions, onEvent?: (e:
     report.lastErrors = c.errors;
     return c;
   };
-  /** Static fix rounds until checks pass or the budget (shared by the whole run) is used up. */
+  /** Static fix rounds until checks pass or the budget (shared by the whole run) is used up.
+   *  A round that leaves MORE errors than it started with is undone (files put back) before the next round. */
   const fixStatic = async (gp: GamePlan, c: checks.ChecksOutput) => {
+    let undone: fixer.FixInput['undone'];
     while (!c.ok && report.fixerRounds.static < MAX_STATIC_ROUNDS) {
       current = 'fixer';
       report.fixerRounds.static++;
-      await fixer.step({ kind: 'static', round: report.fixerRounds.static, plan: gp, errors: c.errors }, ctx);
+      const round = report.fixerRounds.static;
+      const snap = ws.snapshot();
+      const before = c;
+      const out = await fixer.step({ kind: 'static', round, plan: gp, errors: c.errors, undone }, ctx);
       current = 'checks';
       c = await runChecks();
+      undone = undefined;
+      if (!c.ok && c.errors.length > before.errors.length) {
+        const files = ws.restore(snap, `undo-fix-static-${round}`);
+        report.undoneRounds.push({ kind: 'static', round, before: before.errors.length, after: c.errors.length });
+        ctx.emit('nodeProgress', { step: 'fixer', status: 'undone', kind: 'static', round, before: before.errors.length, after: c.errors.length, files });
+        undone = { round, before: before.errors.length, after: c.errors.length, files: out.written };
+        ws.flush(ctx.appDir);
+        c = before;
+        report.lastErrors = before.errors;
+      }
     }
     return c;
   };

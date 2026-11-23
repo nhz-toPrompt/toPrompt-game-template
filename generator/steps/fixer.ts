@@ -1,6 +1,7 @@
 /**
  * ⑥ Fixer: static rounds (errors from ⑤) use Haiku, Haiku, then Sonnet; runtime rounds (failures from ⑦)
- * use Sonnet. Writes are limited to the failing files and the files they import; never locked files.
+ * use Sonnet. Writes are limited to the failing files, the files they import and the files that import them
+ * (so a fix that changes a class or export can update every caller); never locked files.
  * LangGraph port: like validate_and_fix — deterministic checks first, Haiku first-try, Sonnet fallback.
  */
 import type { RunContext } from '../context';
@@ -17,7 +18,9 @@ export interface FixInput {
   round: number;              // 1-based within its kind
   plan: GamePlan;
   errors: CheckError[];       // static: from ⑤; runtime: synthesized from ⑦
-  runtimeReport?: string;     // runtime: smoke/replay failures, page errors, __GAME_DEBUG__ state
+  runtimeReport?: string;     // runtime: smoke/replay failures, page errors, __GAME_DEBUG__ state, replay traces
+  /** Set when the previous round made things worse and was undone (its files were put back). */
+  undone?: { round: number; before: number; after: number; files: string[] };
 }
 export interface FixOutput { written: string[]; model: ModelRole }
 
@@ -62,7 +65,11 @@ export function filesForFix(ctx: RunContext, input: FixInput): string[] {
       for (const p of ctx.workspace.list(GAME + 'data/')) set.add(p.slice(GAME.length));
     }
   }
-  for (const f of [...set]) for (const imp of importsOf(ctx, f)) set.add(imp);
+  const direct = [...set];
+  for (const f of direct) for (const imp of importsOf(ctx, f)) set.add(imp);
+  // Dependents: every editable file that imports a file being fixed (its callers must stay in sync).
+  const all = ctx.workspace.list(GAME).map((p) => p.slice(GAME.length)).filter(isEditableGamePath);
+  for (const other of all) if (!set.has(other) && importsOf(ctx, other).some((imp) => direct.includes(imp))) set.add(other);
   return [...set].filter((f) => ctx.workspace.read(GAME + f) !== undefined || f === 'data/solutions.ts').sort();
 }
 
@@ -90,6 +97,7 @@ export async function step(input: FixInput, ctx: RunContext): Promise<FixOutput>
   const task = [
     input.kind === 'static' ? `Static check failures (round ${input.round}):` : `Runtime playtest failures (round ${input.round}):`,
     errorList || '(see the runtime report)',
+    input.undone ? `\nNote: the previous fix attempt (round ${input.undone.round}, which changed ${input.undone.files.join(', ')}) made it worse (${input.undone.before} → ${input.undone.after} errors) and was undone; the files below are back to the state before it. Try a different fix.` : '',
     input.runtimeReport ? `\nRuntime report:\n${input.runtimeReport}` : '',
     `\nPlan summary:\n\`\`\`json\n${planSummary}\n\`\`\``,
     `\nFiles you may change (src/game/…; return full contents of every file you change):\n${files.map((f) => `- ${f}`).join('\n')}`,

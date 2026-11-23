@@ -42,6 +42,19 @@ export class Workspace {
     return Object.keys(this.files).filter((p) => p.startsWith(prefix)).sort();
   }
 
+  /** Copy of the current files (for undoing a fix round). */
+  snapshot(): Record<string, string> {
+    return { ...this.files };
+  }
+
+  /** Put the files back to a snapshot; files created since then become tombstones. Returns changed paths. */
+  restore(snap: Record<string, string>, step: string): string[] {
+    const changed: string[] = [];
+    for (const p of Object.keys(this.files)) if (!(p in snap)) { this.delete(p); changed.push(p); }
+    for (const [p, content] of Object.entries(snap)) if (this.files[p] !== content) { this.write(p, content, step); changed.push(p); }
+    return changed;
+  }
+
   /** Write every file (and apply tombstones) under `root`. */
   flush(root: string): void {
     for (const p of this.deleted) rmSync(join(root, p), { force: true });

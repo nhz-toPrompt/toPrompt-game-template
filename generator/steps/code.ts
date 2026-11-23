@@ -56,35 +56,56 @@ export async function step(input: { plan: GamePlan }, ctx: RunContext): Promise<
   const calls = planCalls(plan);
   for (const [i, call] of calls.entries()) {
     ctx.emit('nodeProgress', { step: 'code', status: 'start', call: i + 1, of: calls.length, label: call.label });
-    const task = buildTask(ctx, plan, call);
-    const p = loadPrompt(call.name, {
-      task,
-      solutions: call.name === 'code-art-data' && plan.solutionsRequired ? loadPrompt('code-solutions').system : '',
-    });
-    let lastReport = 0;
-    const out = await callStructured(ctx, {
-      step: `${call.name}${calls.filter((c) => c.name === call.name).length > 1 ? `-${i}` : ''}`,
-      role: 'sonnet',
-      system,
-      user: `${p.system}\n\n${p.user}`,
-      tool: { name: 'write_files', description: 'Write complete source files (paths relative to src/game/).', schema: WriteFiles },
-      maxTokens: 64000,
-      onProgress: (chars) => {
-        if (chars - lastReport >= 4000) { lastReport = chars; ctx.emit('nodeProgress', { step: 'code', status: 'streaming', label: call.label, chars }); }
-      },
-      validate: (w) => validateWrites(w, call),
-    });
-    for (const f of out.files) {
-      ctx.workspace.write(GAME + f.path, f.content, call.name);
-      written.push(f.path);
-      ctx.emit('fileGenerated', { path: GAME + f.path, bytes: Buffer.byteLength(f.content), step: call.name });
+    const stepName = `${call.name}${calls.filter((c) => c.name === call.name).length > 1 ? `-${i}` : ''}`;
+    const accept = (files: WriteFiles['files'], step: string) => {
+      for (const f of files) {
+        ctx.workspace.write(GAME + f.path, f.content, step);
+        written.push(f.path);
+        ctx.emit('fileGenerated', { path: GAME + f.path, bytes: Buffer.byteLength(f.content), step });
+      }
+    };
+    const out = await codeCall(ctx, plan, system, call, stepName, false);
+    accept(out.files, call.name);
+    // Planned files the model left out: keep what it wrote and ask only for the missing ones (one follow-up
+    // call that sees the just-written files in full) instead of regenerating the whole call.
+    const missing = call.files.filter((p) => !out.files.some((f) => f.path === p));
+    if (missing.length) {
+      ctx.emit('nodeProgress', { step: 'code', status: 'missing', label: call.label, files: missing });
+      const sub: CallSpec = { ...call, files: missing, label: `${call.label} (missing: ${missing.join(', ')})` };
+      const more = await codeCall(ctx, plan, system, sub, `${stepName}-missing`, true, out.files.map((f) => GAME + f.path));
+      accept(more.files, call.name);
     }
-    ctx.emit('nodeProgress', { step: 'code', status: 'done', call: i + 1, label: call.label, files: out.files.map((f) => f.path) });
+    ctx.emit('nodeProgress', { step: 'code', status: 'done', call: i + 1, label: call.label, files: call.files.filter((p) => ctx.workspace.read(GAME + p) !== undefined) });
   }
   return { files: written, calls: calls.length };
 }
 
-function validateWrites(w: WriteFiles, call: CallSpec): string | null {
+async function codeCall(ctx: RunContext, plan: GamePlan, system: SystemPart[], call: CallSpec, step: string, requireAll: boolean, fullPaths: string[] = []): Promise<WriteFiles> {
+  const task = buildTask(ctx, plan, call, fullPaths);
+  const p = loadPrompt(call.name, {
+    task,
+    solutions: call.name === 'code-art-data' && plan.solutionsRequired ? loadPrompt('code-solutions').system : '',
+  });
+  let lastReport = 0;
+  return callStructured(ctx, {
+    step,
+    role: 'sonnet',
+    system,
+    user: requireAll
+      ? `${p.system}\n\n${p.user}\n\nThe other files of this call are already written (shown in full above). Write ONLY these missing files now: ${call.files.join(', ')}.`
+      : `${p.system}\n\n${p.user}`,
+    tool: { name: 'write_files', description: 'Write complete source files (paths relative to src/game/).', schema: WriteFiles },
+    maxTokens: 64000,
+    onProgress: (chars) => {
+      if (chars - lastReport >= 4000) { lastReport = chars; ctx.emit('nodeProgress', { step: 'code', status: 'streaming', label: call.label, chars }); }
+    },
+    validate: (w) => validateWrites(w, call, requireAll),
+  });
+}
+
+/** requireAll: every planned file must be present (the missing-files follow-up); otherwise missing files are
+ *  requested separately after the call instead of failing it. */
+function validateWrites(w: WriteFiles, call: CallSpec, requireAll: boolean): string | null {
   const errs: string[] = [];
   for (const f of w.files) {
     if (!isEditableGamePath(f.path)) errs.push(`"${f.path}" is outside the editable folders (scenes/, entities/, data/, art/; .ts files; paths relative to src/game/).`);
@@ -93,11 +114,13 @@ function validateWrites(w: WriteFiles, call: CallSpec): string | null {
   }
   const paths = w.files.map((f) => f.path);
   const missing = call.files.filter((p) => !paths.includes(p));
-  if (missing.length) errs.push(`Missing planned files: ${missing.join(', ')}. Write all of them in this call.`);
-  return errs.length ? `Fix these and call write_files again with all files:\n${errs.map((e) => `- ${e}`).join('\n')}` : null;
+  if (requireAll && missing.length) errs.push(`Missing planned files: ${missing.join(', ')}. Write all of them in this call.`);
+  if (!w.files.length) errs.push('No files were written.');
+  return errs.length ? `Fix these and call write_files again with all the files of this call:\n${errs.map((e) => `- ${e}`).join('\n')}` : null;
 }
 
-function buildTask(ctx: RunContext, plan: GamePlan, call: CallSpec): string {
+/** fullPaths: files shown in full whatever their size (the missing-files follow-up needs e.g. the whole level data). */
+function buildTask(ctx: RunContext, plan: GamePlan, call: CallSpec, fullPaths: string[] = []): string {
   const planned = call.files.map((p) => {
     const f = plan.files.find((x) => x.path === p)!;
     return `- ${p}: ${f.purpose}${f.exports.length ? ` (exports: ${f.exports.join(', ')})` : ''}`;
@@ -106,7 +129,7 @@ function buildTask(ctx: RunContext, plan: GamePlan, call: CallSpec): string {
   const earlier = ctx.workspace.list(GAME).filter((p) => ctx.workspace.writes.some((w) => w.path === p && w.step !== 'config'));
   const shown = earlier.map((p) => {
     const content = ctx.workspace.read(p)!;
-    if (Buffer.byteLength(content) <= FULL_LIMIT) return `### ${p}\n\`\`\`ts\n${content}\n\`\`\``;
+    if (Buffer.byteLength(content) <= FULL_LIMIT || fullPaths.includes(p)) return `### ${p}\n\`\`\`ts\n${content}\n\`\`\``;
     return `### ${p} (exports only — the file is larger than 6 KB)\n\`\`\`ts\n${extractExports(p, content)}\n\`\`\``;
   });
   return [
