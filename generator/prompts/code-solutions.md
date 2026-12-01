@@ -28,6 +28,8 @@ Turn-based puzzles with deterministic rules (moves on a grid: push, slide, swap,
 
 Real-time games (action, physics, pointer, story): write timed steps from the level data, tuning and scene code you can see. Leave generous margins: wait for intro tweens and deals before the first input, space actions so each completes, and for movement games jump early rather than late. Never depend on random values you cannot predict.
 
+Top-down grid games with arcade gravity 0 (Zelda-like, node/portal maps): do **not** invent hold durations. Prefer importing `solveTopDownGrid` / `solveTopDownLose` from `@/game/core/solver` and computing steps from `LEVELS[].grid` + `TUNING.player.speed` + `TUNING.player.diagonalFactor` + `TUNING.world.tileSize`. Path speed when both axes are held is `speed * diagonalFactor * √2` (≈ `speed` when diagonalFactor is 1/√2) — never treat the per-axis component as the path speed. If this call still runs for such a game, write that computed form; the pipeline may overwrite the file with the same approach.
+
 The file is imported in Node.js: plain TypeScript only, and it must not import Phaser or any file that imports Phaser (rules classes in entities/ must be plain TypeScript for this).
 
 Write only data/solutions.ts in this call.

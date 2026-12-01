@@ -6,7 +6,8 @@ Write these files now:
   Pixel-art palettes and sprite strings only when the plan uses pixel-art methods.
 - data/tuning.ts: `export const TUNING = { ... } as const` with every gameplay number of the plan, grouped by topic (player, enemies, spawn, scoring, feel, timing).
 - Level or content data (for example data/levels.ts) when the plan has hand-made levels or content tables.
-- Not data/solutions.ts: the level solutions are written in the last call, after the rules and scenes exist.
+- When the plan level has a `grid` array: copy it into data/levels.ts **verbatim** (same rows, same markers). Do not invent a different layout. TUNING must expose `world.tileSize` (the plan's tileSize) and, for top-down movers, `player.speed` and `player.diagonalFactor` (use ≈0.707 when normalising diagonals).
+- Not data/solutions.ts: for top-down grid games the pipeline writes solutions deterministically after this call; for other styles the solutions call comes last.
 
 Write only art/ and data/ files in this call. Later calls write entities/ and scenes/ and will read your exported names, so name things clearly and export everything they need.
 ---USER---

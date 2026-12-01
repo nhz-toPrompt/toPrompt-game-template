@@ -8,6 +8,7 @@ import type { RunContext } from '../context';
 import { callStructured } from '../llm';
 import type { ModelRole } from '../pricing';
 import { loadPrompt, rulesDoc } from '../prompt-loader';
+import { geometryFixerContext } from '../level-geometry';
 import { FixWriteFiles, type CheckError, type GamePlan } from '../schemas';
 import { isEditableGamePath, lastWins, writeProblems } from '../workspace';
 
@@ -93,6 +94,8 @@ export async function step(input: FixInput, ctx: RunContext): Promise<FixOutput>
   const errorList = input.errors.slice(0, 40)
     .map((e) => `- ${e.file}:${e.line} ${e.rule} ${e.message}\n  hint: ${hint(e)}`).join('\n');
   const planSummary = JSON.stringify({ config: input.plan.config, coreLoop: input.plan.design.coreLoop, scenes: input.plan.scenes, files: input.plan.files.map((f) => `${f.path}: ${f.purpose}`), solutionsRequired: input.plan.solutionsRequired }, null, 2);
+  const levelsSrc = ctx.workspace.read(GAME + 'data/levels.ts');
+  const geometry = geometryFixerContext(input.plan, levelsSrc);
   const fileBlocks = files.map((f) => {
     const c = ctx.workspace.read(GAME + f);
     return c === undefined ? `### src/game/${f}\n(does not exist yet — create it if the errors require it)` : `### src/game/${f}\n\`\`\`ts\n${c}\n\`\`\``;
@@ -103,6 +106,7 @@ export async function step(input: FixInput, ctx: RunContext): Promise<FixOutput>
     input.undone ? `\nNote: the previous fix attempt (round ${input.undone.round}, which changed ${input.undone.files.join(', ')}) made it worse (${input.undone.before} → ${input.undone.after} errors) and was undone; the files below are back to the state before it. Try a different fix.` : '',
     input.runtimeReport ? `\nRuntime report:\n${input.runtimeReport}` : '',
     `\nPlan summary:\n\`\`\`json\n${planSummary}\n\`\`\``,
+    `\n${geometry}`,
     `\nFiles you may change (src/game/…; return full contents of every file you change):\n${files.map((f) => `- ${f}`).join('\n')}`,
     `\n${fileBlocks}`,
   ].join('\n');

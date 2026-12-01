@@ -76,7 +76,16 @@ export const GamePlan = z.object({
     coreLoop: z.string(),
     entities: z.array(z.object({ name: z.string(), role: z.string(), behaviour: z.string() })),
     content: z.object({
-      levels: z.array(z.object({ n: z.number().int().min(1), name: z.string(), goal: z.string(), layout: z.string() })).default([]).describe('hand-made levels; empty for endless games'),
+      levels: z.array(z.object({
+        n: z.number().int().min(1),
+        name: z.string(),
+        goal: z.string(),
+        layout: z.string().describe('human-readable description (counts, feel); must agree with grid when grid is set'),
+        /** Exact char grid copied into data/levels.ts — single source of truth for tile games. */
+        grid: z.array(z.string().min(1)).min(1).optional()
+          .describe('row strings of equal length; # wall, . floor, S spawn, and game markers (N/P/C/A/…); required for tile-grid action/grid games'),
+        tileSize: z.number().positive().optional().describe('logical px per tile; must match TUNING.world.tileSize'),
+      })).default([]).describe('hand-made levels; empty for endless games'),
       endless: z.string().optional().describe('rules for endless games (no hand-made levels)'),
     }),
     scoring: z.string(),

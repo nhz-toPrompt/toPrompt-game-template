@@ -72,6 +72,25 @@ export function validatePlan(g: GamePlan, t: TriageResult, prompt = ''): string 
   if (c.levels > 1 && !g.solutionsRequired) errs.push(`solutionsRequired must be true: config.levels is ${c.levels}.`);
   if (!paths.includes('data/solutions.ts')) errs.push('files must include data/solutions.ts (every game proves it works: level solutions, or demo + lose for an endless game).');
   if (c.levels > 1 && g.design.content.levels.length !== c.levels) errs.push(`config.levels is ${c.levels} but design.content.levels has ${g.design.content.levels.length} entries.`);
+  // Tile-grid games need structured grids in the plan (SSOT for levels.ts, solutions, R16).
+  const needsGrid =
+    c.style === 'grid'
+    || (c.physics.engine === 'arcade' && c.physics.gravityY === 0 && g.design.content.levels.length > 0)
+    || g.design.content.levels.some((l) => /\d+\s*[×x]\s*\d+\s*tile/i.test(l.layout));
+  if (needsGrid) {
+    for (const l of g.design.content.levels) {
+      if (!l.grid?.length) {
+        errs.push(`level ${l.n}: tile-grid games must include design.content.levels[].grid (equal-length row strings with S and objectives) — prose layout alone is not enough`);
+        continue;
+      }
+      const cols = l.grid[0].length;
+      if (l.grid.some((r) => r.length !== cols)) errs.push(`level ${l.n}: grid rows must all have length ${cols}`);
+      const flat = l.grid.join('');
+      const sCount = (flat.match(/S/g) ?? []).length;
+      if (sCount !== 1) errs.push(`level ${l.n}: grid must contain exactly one 'S' spawn (found ${sCount})`);
+      if (!l.tileSize) errs.push(`level ${l.n}: set tileSize (logical px) to match TUNING.world.tileSize`);
+    }
+  }
   const keys = c.hud.map((h) => h.key);
   if (new Set(keys).size !== keys.length) errs.push('hud keys must be unique.');
   for (const h of c.hud) if ((h.format === 'hearts' || h.format === 'bar') && !h.max) errs.push(`hud "${h.key}" (${h.format}) needs max.`);

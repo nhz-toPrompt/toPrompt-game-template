@@ -8,6 +8,7 @@ import { appendFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { CancelledError, CostCapError, RunContext, type RunOptions } from './context';
 import type { CheckError, GamePlan, LooksScores, TriageResult } from './schemas';
+import { validatePlanAgainstLevels } from './level-geometry';
 import * as checks from './steps/checks';
 import * as code from './steps/code';
 import * as config from './steps/config';
@@ -15,6 +16,7 @@ import * as fixer from './steps/fixer';
 import * as looks from './steps/looks';
 import * as plan from './steps/plan';
 import * as playtest from './steps/playtest';
+import * as solutionsGen from './steps/solutions-gen';
 import * as triage from './steps/triage';
 import { Workspace } from './workspace';
 
@@ -96,10 +98,34 @@ export async function runOne(req: RunRequest, options: RunOptions, onEvent?: (e:
   const seen = (errs: CheckError[]) => { for (const e of errs) report.errorRulesSeen[e.rule] = (report.errorRulesSeen[e.rule] ?? 0) + 1; };
   let current = 'triage';
 
-  const runChecks = async () => {
+  /** R16 plan↔levels consistency (never rewrite the plan to match bad code). */
+  const planConsistencyErrors = (gp: GamePlan): CheckError[] =>
+    validatePlanAgainstLevels(gp, ws.read('src/game/data/levels.ts')).map((i) => ({
+      file: i.file, line: i.line, rule: i.rule, message: i.message,
+    }));
+
+  /** Deterministic top-down solutions from level grids (no LLM timings). Safe no-op for other styles. */
+  const regenSolutions = async (gp: GamePlan) => {
+    const out = await solutionsGen.step({ plan: gp }, ctx);
+    if (out.errors.length) {
+      seen(out.errors);
+      report.lastErrors = [...report.lastErrors, ...out.errors];
+    }
+    return out;
+  };
+
+  const runChecks = async (gp?: GamePlan) => {
     ctx.checkCancelled();
+    if (gp) await regenSolutions(gp);
     ws.flush(ctx.appDir);
     const c = await checks.step({}, ctx);
+    if (gp) {
+      const r16 = planConsistencyErrors(gp);
+      if (r16.length) {
+        c.errors.push(...r16);
+        c.ok = false;
+      }
+    }
     report.lockedRestored.push(...c.restored);
     seen(c.errors);
     report.lastErrors = c.errors;
@@ -119,7 +145,7 @@ export async function runOne(req: RunRequest, options: RunOptions, onEvent?: (e:
       const before = c;
       const out = await fixer.step({ kind: 'static', round, plan: gp, errors: c.errors, undone }, ctx);
       current = 'checks';
-      c = await runChecks();
+      c = await runChecks(gp);
       undone = undefined;
       if (!c.ok && c.errors.length > before.errors.length) {
         const files = ws.restore(snap, `undo-fix-static-${round}`);
@@ -178,10 +204,10 @@ export async function runOne(req: RunRequest, options: RunOptions, onEvent?: (e:
     ctx.emit('stage', { name: 'code' });
     await code.step({ plan: gp }, ctx);
 
-    // ⑤ Checks ⇄ ⑥ static fixer
+    // ⑤ Checks (+ deterministic solutions + R16 plan consistency) ⇄ ⑥ static fixer
     current = 'checks';
     ctx.emit('stage', { name: 'checks' });
-    let c = await fixStatic(gp, await runChecks());
+    let c = await fixStatic(gp, await runChecks(gp));
     if (!c.ok) return fail('checks', `${c.errors.length} check error(s) after ${report.fixerRounds.static} fix round(s)`);
     if (!options.playtest) {
       report.status = 'compiles';
@@ -189,7 +215,7 @@ export async function runOne(req: RunRequest, options: RunOptions, onEvent?: (e:
       return finish();
     }
 
-    // ⑦ Playtest ⇄ ⑥ runtime fixer
+    // ⑦ Playtest ⇄ ⑥ runtime fixer (regen solutions after any level edits)
     current = 'playtest';
     ctx.emit('stage', { name: 'playtest' });
     let pt = await playtest.step({ plan: gp, round: 0 }, ctx);
@@ -198,9 +224,9 @@ export async function runOne(req: RunRequest, options: RunOptions, onEvent?: (e:
       ctx.checkCancelled();
       current = 'fixer';
       report.fixerRounds.runtime++;
-      await fixer.step({ kind: 'runtime', round: report.fixerRounds.runtime, plan: gp, errors: [], runtimeReport: pt.report }, ctx);
+      await fixer.step({ kind: 'runtime', round: report.fixerRounds.runtime, plan: gp, errors: runtimeCauses(pt), runtimeReport: pt.report }, ctx);
       current = 'checks';
-      c = await fixStatic(gp, await runChecks());
+      c = await fixStatic(gp, await runChecks(gp));
       if (!c.ok) return fail('checks', `${c.errors.length} check error(s) after a runtime fix`);
       current = 'playtest';
       pt = await playtest.step({ plan: gp, round: report.fixerRounds.runtime }, ctx);
@@ -267,7 +293,7 @@ export async function runOne(req: RunRequest, options: RunOptions, onEvent?: (e:
       snap = ws.snapshot();
       await looks.fix({ plan: gp, review: before, shots: passed.shots }, ctx);
       current = 'checks';
-      let c = await runChecks();
+      let c = await runChecks(gp);
       if (!c.ok) c = await fixStatic(gp, c);
       if (!c.ok) return undo('undone-checks', `${c.errors.length} check error(s) after the art fix`);
       current = 'playtest';

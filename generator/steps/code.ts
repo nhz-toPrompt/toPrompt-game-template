@@ -11,6 +11,7 @@ import type { RunContext } from '../context';
 import { exampleFiles } from '../examples';
 import { callStructured, type SystemPart } from '../llm';
 import { loadPrompt, rulesDoc } from '../prompt-loader';
+import { isTopDownNavPlan } from '../level-geometry';
 import { WriteFiles, type GamePlan } from '../schemas';
 import { isEditableGamePath, lastWins, writeProblems } from '../workspace';
 
@@ -57,7 +58,8 @@ export function planCalls(plan: GamePlan): CallSpec[] {
   } else {
     calls.push({ name: 'code-scenes', folders: ['scenes'], files: sceneFiles, label: 'scenes' });
   }
-  if (plan.solutionsRequired || files.includes(SOLUTIONS)) {
+  // Top-down zero-g grid games: the pipeline writes solutions via core/solver (solutions-gen), not LLM timings.
+  if ((plan.solutionsRequired || files.includes(SOLUTIONS)) && !isTopDownNavPlan(plan)) {
     calls.push({ name: 'code-solutions', folders: ['data'], files: [SOLUTIONS], label: 'level solutions', fullContext: true });
   }
   return calls;
