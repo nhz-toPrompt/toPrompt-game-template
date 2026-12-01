@@ -11,8 +11,8 @@ import type { RunContext } from '../context';
 import { exampleFiles } from '../examples';
 import { callStructured, type SystemPart } from '../llm';
 import { loadPrompt, rulesDoc } from '../prompt-loader';
-import { isTopDownNavPlan } from '../level-geometry';
 import { WriteFiles, type GamePlan } from '../schemas';
+import { solutionsHandledByPipeline } from './solutions-gen';
 import { isEditableGamePath, lastWins, writeProblems } from '../workspace';
 
 const FULL_LIMIT = 6 * 1024;
@@ -58,8 +58,8 @@ export function planCalls(plan: GamePlan): CallSpec[] {
   } else {
     calls.push({ name: 'code-scenes', folders: ['scenes'], files: sceneFiles, label: 'scenes' });
   }
-  // Top-down zero-g grid games: the pipeline writes solutions via core/solver (solutions-gen), not LLM timings.
-  if ((plan.solutionsRequired || files.includes(SOLUTIONS)) && !isTopDownNavPlan(plan)) {
+  // Continuous top-down and tile-step/Board games: solutions-gen writes proof scripts (not LLM timings).
+  if ((plan.solutionsRequired || files.includes(SOLUTIONS)) && !solutionsHandledByPipeline(plan)) {
     calls.push({ name: 'code-solutions', folders: ['data'], files: [SOLUTIONS], label: 'level solutions', fullContext: true });
   }
   return calls;
