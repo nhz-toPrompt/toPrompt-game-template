@@ -167,9 +167,10 @@ A playtest robot replays scripts from this file through the real input path. Run
   export const demo: DemoSpec = { steps: [/* play the core mechanic */], stat: 'score', min: 1 }; // the HUD stat must reach min
   export const lose: LoseSpec = { steps: [] };   // idling (or bad play) must end in a LOST gameOver within 45 s (withinMs ≤ 90 000)
   ```
-  The demo passes when `this.stat(stat, value)` reports value ≥ min before any game over. An endless game with no lives display that truly cannot be lost (idle, sandbox) exports `lose = null`.
+  The demo passes when `this.stat(stat, value)` reports value ≥ min before any game over. Prefer a small `min` (usually 1). An endless game with no lives display that truly cannot be lost (idle, sandbox) exports `lose = null`.
 - **Games whose HUD shows lives (R15)** — a `hearts` item, or a key/label like lives, hearts, shields, health, hp — also export a non-null `lose`: they must be losable.
 - Threats must actually reach the player: if hazards drift toward the player, keep them moving (a velocity set once at spawn dies out under air friction), and let exactly one place decide a hit.
+- **Safe runway (endless / auto-scroll):** prefills and early spawns leave several seconds of solid empty ground past the player's start before the first lethal rock, enemy or gap. A hazard that kills the player in the first second with score still at 0 fails the demo; idle lose must still fire within 45 s after that runway.
 ```ts
 import type { SolutionStep } from '@/game/core/types';
 export const solutions: Record<number, SolutionStep[]> = { 1: [/* steps */], 2: [/* … */] };
