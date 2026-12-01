@@ -31,7 +31,10 @@ There is no structured geometry in the plan schema (`layout` is free prose) and 
 
 1. **SSOT geometry** — Plan levels may carry structured `grid[]` + `tileSize`. Tile-based action/grid plans should emit exact grids; `levels.ts` must copy them. Prose `layout` remains for humans/art.
 
-2. **Deterministic top-down solutions** — When the plan is zero-gravity / non-platformer with string grids + player speed, the generator writes `solutions.ts` via `core/solver` (A* + hold durations from real speed / diagonal normalization / interact range). Unsolvable → hard fail, no fake success. Platformer/physics/story keep LLM or existing BFS patterns.
+2. **Deterministic solutions (two modes)** —
+   - **Continuous** velocity top-down: `solveTopDownGrid` (A* + hold durations from speed / diagonalFactor).
+   - **Tile-step / Board / tweenMs**: `solveBfs` + `keySteps`; player must use `justDown` (not axis buffering). Never apply continuous holds to Board games — that caused Astro Quest timeouts after a “successful” solutions-gen.
+   Unsolvable → hard fail, no fake success. Platformer/physics/story keep LLM or existing patterns.
 
 3. **Plan-to-code validation** — Before playtest: level count, grid dims, spawn/nodes/portal/enemy/collectible counts (and exact grids when present), walkability of goals. Mismatch → check errors → fixer; **never** rewrite the plan to match bad code.
 
