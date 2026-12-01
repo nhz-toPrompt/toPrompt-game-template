@@ -144,6 +144,14 @@ export async function callStructured<T>(ctx: RunContext, call: StructuredCall<T>
         attempt--;
         continue;
       }
+      // Stream drops ("terminated", ECONNRESET, …) are transient; the SDK's HTTP retries do not cover them.
+      // Retry inside the attempt loop (same as a validation retry), up to the existing attempt budget.
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/terminated|ECONNRESET|ETIMEDOUT|EPIPE|socket hang up|network|fetch failed/i.test(msg) && attempt < 2) {
+        logCall(ctx, call.step, { model, attempt, request: summarizeRequest(request), error: String(err), retry: 'connection' });
+        problems.push(`connection: ${msg.slice(0, 120)}`);
+        continue;
+      }
       logCall(ctx, call.step, { model, attempt, request: summarizeRequest(request), error: String(err) });
       throw err;
     }
