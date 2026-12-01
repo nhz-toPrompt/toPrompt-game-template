@@ -166,13 +166,15 @@ export function validatePlanAgainstLevels(plan: GamePlan, levelsSrc: string | un
 
     if (pl.grid && pl.grid.length) {
       if (pl.grid.length !== g.rows || pl.grid.some((row, r) => row !== g.grid[r])) {
+        // Hint which rows differ so the fixer restores the plan, not invents a new layout.
+        const diffs: number[] = [];
+        for (let r = 0; r < Math.max(pl.grid.length, g.rows); r++) {
+          if (pl.grid[r] !== g.grid[r]) diffs.push(r);
+        }
         issues.push({
           rule: 'R16', file, line: 1,
-          message: `${tag}: levels.ts grid does not match the approved plan.grid — restore the plan's grid (do not change the plan to match bad code)`,
+          message: `${tag}: levels.ts grid does not match the approved plan.grid (rows ${diffs.slice(0, 8).join(', ')}${diffs.length > 8 ? '…' : ''} differ) — copy plan.grid verbatim; do not change the plan to match bad code`,
         });
-      }
-      if (pl.tileSize != null) {
-        // tileSize lives in tuning; checked separately when available
       }
     } else {
       // Prose layout hints: dims and counts

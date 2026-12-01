@@ -40,3 +40,9 @@ There is no structured geometry in the plan schema (`layout` is free prose) and 
 5. **Replay traces** — Snapshot on releases / objective-relevant stats; surface player position clearly for the fixer.
 
 6. **Regenerate solutions after level edits** — If the fixer changes `levels.ts`, re-run deterministic solution generation before the next playtest.
+
+## Follow-up (regen `20261201-125116-gen-nbv0`)
+
+Failure mode: plan L1 sealed the portal behind walls → solutions-gen / R16 reported unsolvable → fixer opened one wall → R16 exact-match failed (code ≠ plan). Deadlock.
+
+Hardening: **plan-time** A* reachability of `N`/`P`/`G`/… from `S` (reject walled-in exits before code); pad ragged ASCII rows; solutions-gen infers `C→P` when crystals gate the portal. Re-runs must pass plan validation with walkable grids, then R16 exact match + browser replay.

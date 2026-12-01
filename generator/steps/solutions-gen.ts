@@ -3,7 +3,7 @@
  * Replaces LLM-guessed hold durations with A* paths + speed/diagonalFactor math from core/solver.
  * Skipped for platformers, physics, turn-based Board puzzles, pointer/story.
  */
-import { solveTopDownGrid, solveTopDownLose } from '../../src/game/core/solver';
+import { gridMarkers, solveTopDownGrid, solveTopDownLose } from '../../src/game/core/solver';
 import type { SolutionStep } from '../../src/game/core/types';
 import type { RunContext } from '../context';
 import {
@@ -29,6 +29,25 @@ export interface SolutionsGenOutput {
 function hasLivesHud(plan: GamePlan): boolean {
   const LIVES = /\b(lives?|hearts?|shields?|health|hp)\b/i;
   return plan.config.hud.some((h) => h.format === 'hearts' || LIVES.test(h.key) || LIVES.test(h.label));
+}
+
+/** Choose objective order from grid markers + plan goal text (nodes vs crystal-gated portals). */
+export function inferTopDownObjectives(grid: string[], goalText: string): {
+  objectiveChars: string[];
+  interactChars: string;
+} {
+  const m = gridMarkers(grid);
+  const hasN = (m.N?.length ?? 0) > 0;
+  const hasP = (m.P?.length ?? 0) > 0;
+  const hasC = (m.C?.length ?? 0) > 0;
+  const hasG = (m.G?.length ?? 0) > 0;
+  const crystalGate = hasC && hasP && /crystal|collect|resource|pickup/i.test(goalText);
+  if (hasN && hasP) return { objectiveChars: ['N', 'P'], interactChars: 'N' };
+  if (crystalGate) return { objectiveChars: ['C', 'P'], interactChars: '' }; // overlap pickups
+  if (hasG) return { objectiveChars: ['G'], interactChars: '' };
+  if (hasP) return { objectiveChars: ['P'], interactChars: '' };
+  if (hasN) return { objectiveChars: ['N'], interactChars: 'N' };
+  return { objectiveChars: ['P'], interactChars: '' };
 }
 
 /**
@@ -65,6 +84,8 @@ export async function step(input: { plan: GamePlan }, ctx: RunContext): Promise<
   const grids = extractGridsFromLevelsSource(levelsSrc);
   const errors: CheckError[] = [];
   const ref: Array<{ n: number; steps: number; lastAt: number }> = [];
+  const goalText = plan.design.content.levels.map((l) => `${l.goal} ${l.layout}`).join(' ') + ' ' + plan.design.coreLoop;
+  const objectives = inferTopDownObjectives(grids[0]?.grid ?? [], goalText);
 
   for (const g of grids) {
     try {
@@ -74,6 +95,8 @@ export async function step(input: { plan: GamePlan }, ctx: RunContext): Promise<
         tileSize: tuning.tileSize,
         speed: tuning.speed,
         diagonalFactor: tuning.diagonalFactor,
+        objectiveChars: objectives.objectiveChars,
+        interactChars: objectives.interactChars,
       });
       ref.push({ n: g.n, steps: steps.length, lastAt: steps.reduce((m, s) => Math.max(m, s.at), 0) });
     } catch (e) {
@@ -146,11 +169,22 @@ export async function step(input: { plan: GamePlan }, ctx: RunContext): Promise<
     '  return { tileSize, speed, diagonalFactor };',
     '}',
     '',
+    `const OBJECTIVE_CHARS = ${JSON.stringify(objectives.objectiveChars)} as const;`,
+    `const INTERACT_CHARS = ${JSON.stringify(objectives.interactChars)};`,
+    '',
     'function solveLevel(n: number): SolutionStep[] {',
     '  const level = LEVELS[n - 1];',
     '  if (!level) throw new Error(`no LEVELS[${n - 1}]`);',
     '  const { tileSize, speed, diagonalFactor } = nav();',
-    '  return solveTopDownGrid({ label: `level ${n}`, grid: gridOf(level), tileSize, speed, diagonalFactor });',
+    '  return solveTopDownGrid({',
+    '    label: `level ${n}`,',
+    '    grid: gridOf(level),',
+    '    tileSize,',
+    '    speed,',
+    '    diagonalFactor,',
+    '    objectiveChars: [...OBJECTIVE_CHARS],',
+    '    interactChars: INTERACT_CHARS,',
+    '  });',
     '}',
     '',
     'export const solutions: Record<number, SolutionStep[]> = Object.fromEntries(',
@@ -159,7 +193,7 @@ export async function step(input: { plan: GamePlan }, ctx: RunContext): Promise<
     '',
     "export const replaySeed = 'replay';",
     '',
-    `/* reference at generation: ${ref.map((r) => `L${r.n}:${r.steps}steps/${r.lastAt}ms`).join(', ')} */`,
+    `/* reference at generation: objectives=${objectives.objectiveChars.join('→')} interact='${objectives.interactChars}' ${ref.map((r) => `L${r.n}:${r.steps}steps/${r.lastAt}ms`).join(', ')} */`,
     '',
   ];
 

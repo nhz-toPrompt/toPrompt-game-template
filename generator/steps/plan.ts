@@ -10,10 +10,19 @@ import { loadPrompt, rulesDoc } from '../prompt-loader';
 import { GamePlan, type TriageResult } from '../schemas';
 import { isEditableGamePath } from '../workspace';
 
-/** Pad shorter grid rows with '#' so LLM ascii art with uneven widths still validates. */
+/**
+ * Pad shorter grid rows so LLM ascii art with uneven widths still validates.
+ * Prefer '.' (floor) so padding does not accidentally seal a corridor; if the short
+ * row already ends with '#', keep padding as walls (outer border).
+ */
 function normalizeGridRows(grid: string[]): string[] {
   const cols = Math.max(...grid.map((r) => r.length));
-  return grid.map((r) => (r.length >= cols ? r : r + '#'.repeat(cols - r.length)));
+  return grid.map((r) => {
+    if (r.length >= cols) return r;
+    const pad = cols - r.length;
+    const ch = r.endsWith('#') ? '#' : '.';
+    return r + ch.repeat(pad);
+  });
 }
 
 export interface PlanInput {
