@@ -2,12 +2,19 @@
  * ② Game plan (Sonnet, one streamed call): the whole design + config + file list + "choices I made".
  * LangGraph port: node `plan_game` (like plan_features); its output is the locked spec for every later node.
  */
+import { astarGrid, gridMarkers } from '../../src/game/core/solver';
 import type { RunContext } from '../context';
 import { exampleSummary } from '../examples';
 import { callStructured } from '../llm';
 import { loadPrompt, rulesDoc } from '../prompt-loader';
 import { GamePlan, type TriageResult } from '../schemas';
 import { isEditableGamePath } from '../workspace';
+
+/** Pad shorter grid rows with '#' so LLM ascii art with uneven widths still validates. */
+function normalizeGridRows(grid: string[]): string[] {
+  const cols = Math.max(...grid.map((r) => r.length));
+  return grid.map((r) => (r.length >= cols ? r : r + '#'.repeat(cols - r.length)));
+}
 
 export interface PlanInput {
   prompt: string;
@@ -83,12 +90,27 @@ export function validatePlan(g: GamePlan, t: TriageResult, prompt = ''): string 
         errs.push(`level ${l.n}: tile-grid games must include design.content.levels[].grid (equal-length row strings with S and objectives) — prose layout alone is not enough`);
         continue;
       }
+      // Normalize ragged ascii rows (pad with walls) rather than failing the whole plan on a common slip.
+      if (l.grid.some((r) => r.length !== l.grid![0].length)) l.grid = normalizeGridRows(l.grid);
       const cols = l.grid[0].length;
       if (l.grid.some((r) => r.length !== cols)) errs.push(`level ${l.n}: grid rows must all have length ${cols}`);
       const flat = l.grid.join('');
       const sCount = (flat.match(/S/g) ?? []).length;
       if (sCount !== 1) errs.push(`level ${l.n}: grid must contain exactly one 'S' spawn (found ${sCount})`);
       if (!l.tileSize) errs.push(`level ${l.n}: set tileSize (logical px) to match TUNING.world.tileSize`);
+      // Walkability: every N/P/G (and for grid puzzles, goals the player must reach) must be path-connected from S.
+      // Rejecting unsolvable plan grids here avoids an R16 deadlock (code must match a plan nobody can beat).
+      const markers = gridMarkers(l.grid);
+      const starts = markers['S'] ?? [];
+      if (starts.length === 1) {
+        for (const ch of ['N', 'P', 'G', 'E', 'X']) {
+          for (const p of markers[ch] ?? []) {
+            if (!astarGrid(l.grid, starts[0], p)) {
+              errs.push(`level ${l.n}: '${ch}' at (${p.c},${p.r}) is not reachable from S on plan.grid — open a path (do not wall in the exit)`);
+            }
+          }
+        }
+      }
     }
   }
   const keys = c.hud.map((h) => h.key);
