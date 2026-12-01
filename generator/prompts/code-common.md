@@ -20,3 +20,5 @@ Rules that the checker enforces (a violation fails the build):
 - onShutdown runs after physics and input have shut down: only stop your own music loops or timers there, and guard plugin access with ?.
 
 Quality bar: the game must be playable, look finished and feel good at first launch. The art follows the plan's art direction and rules §8b (shaded vector art, readable sizes, layered backgrounds, detailed ground). Responsive input (react on justDown or pointerdown), juicy feedback on every action, clear goals, a fair difficulty ramp, and no softlocks (the player can always win, lose or restart).
+
+Safe start (endless / auto-scroll / spawners): the player must have a clear runway before the first lethal hazard or gap. Prefill and early spawns must leave at least ~2–3 seconds (or several tile widths past the player's fixed screen X) of solid, empty ground with no rocks, enemies or pits that can kill on contact. Hazards that scroll toward a stationary player must spawn ahead of that runway, never on or beside the player at t=0. A game that dies in the first second before any score rises will fail the demo proof.

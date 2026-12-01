@@ -5,8 +5,9 @@ Write data/solutions.ts now. A playtest robot replays it through the real game, 
 What to export:
 - Games with levels (config.levels > 1), and a winnable single level (a story, a puzzle): `solutions` with a solution for every level from 1 to config.levels. It must actually beat each level.
 - Endless games (one level that is never won, score chase): `export const solutions = {};` plus
-  `export const demo: DemoSpec = { steps, stat: 'score', min }` — play the core mechanic for 10–30 s so the HUD stat (a numeric hud key, usually score) reaches min (use a small min that normal play reaches quickly, e.g. 1), and
+  `export const demo: DemoSpec = { steps, stat: 'score', min }` — play the core mechanic for 10–30 s so the HUD stat (a numeric hud key, usually score) reaches min. Prefer `min: 1` (or another small value the first successful action / one score tick reaches). Do not set a high min (e.g. 50) that needs many seconds of unbroken survival when hazards can kill early — prove the mechanic, not endurance.
   `export const lose: LoseSpec = { steps: [] }` — usually idling is enough: the threats must end the game with a LOST gameOver within 45 s (withinMs, at most 90 000). If idling cannot lose, script bad play that does. Only an endless game with no lives display that truly cannot be lost (idle, sandbox) may export `lose = null`.
+- Read the scene's spawn rules before scripting jumps: if the first gap/rock is N seconds ahead, jump before that. If a hazard can spawn on the player's start X, the scene is wrong (safe runway) — still write a demo that jumps early, but the scene must be fixed for the demo to pass.
 - Any game whose HUD shows lives (hearts, shields, health…) also exports a non-null `lose`.
 - Import the types: `import type { DemoSpec, LoseSpec, SolutionStep } from '@/game/core/types';`. Read the scene code: script the inputs it really listens to (keys, pointer down/up at world positions, holds), with the timings it really uses.
 
