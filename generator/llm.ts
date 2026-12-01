@@ -43,8 +43,23 @@ export function modelId(role: ModelRole): string {
 let client: Anthropic | null = null;
 function getClient(): Anthropic {
   // SDK retries 408/409/429/5xx and connection errors with backoff; 10-minute timeout per attempt.
-  client ??= new Anthropic({ maxRetries: 2, timeout: 10 * 60 * 1000 });
+  client ??= new Anthropic({ maxRetries: 4, timeout: 10 * 60 * 1000 });
   return client;
+}
+
+/** Transient transport failures (stream drops / APIConnectionError). Not validation problems. */
+export function isTransientConnectionError(err: unknown): boolean {
+  const msg = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+  return /terminated|ECONNRESET|ETIMEDOUT|EPIPE|socket hang up|network|fetch failed|connection error|APIConnectionError|ConnectTimeout|other side closed|UND_ERR|overloaded|529/i.test(msg);
+}
+
+async function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) throw new CancelledError();
+  await new Promise<void>((resolve, reject) => {
+    const t = setTimeout(resolve, ms);
+    const onAbort = () => { clearTimeout(t); reject(new CancelledError()); };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
 }
 
 export interface SystemPart {
@@ -110,6 +125,9 @@ export async function callStructured<T>(ctx: RunContext, call: StructuredCall<T>
 
   let lastError = '';
   const problems: string[] = [];
+  // Connection retries are separate from validation attempts: a dropped stream must not burn the only
+  // validation retry (and "Connection error." from the SDK must match — earlier regex missed it).
+  const MAX_CONNECTION_RETRIES = 4;
   for (let attempt = 0; attempt < 3; attempt++) {
     // Attempt 3 only when allowed and the model made progress (attempt 2 failed for a new reason).
     if (attempt === 2 && !(call.extraRetryOnNewProblem && problems[1] !== problems[0])) break;
@@ -125,31 +143,48 @@ export async function callStructured<T>(ctx: RunContext, call: StructuredCall<T>
     };
     const t0 = Date.now();
     let message: Anthropic.Message;
+    let connectionTries = 0;
     try {
-      ctx.checkCancelled();
-      const stream = getClient().messages.stream(request, { signal: ctx.options.signal });
-      // Progress from raw stream events. Never subscribe to 'inputJson': the SDK then parses the partial input on
-      // every delta (its lazy getter), which is wasted work at best and a crash on unvalidated JSON at worst.
-      let chars = 0;
-      if (call.onProgress) {
-        stream.on('streamEvent', (ev) => {
-          if (ev.type === 'content_block_delta' && ev.delta.type === 'input_json_delta') { chars += ev.delta.partial_json.length; call.onProgress!(chars); }
-        });
+      for (;;) {
+        try {
+          ctx.checkCancelled();
+          const stream = getClient().messages.stream(request, { signal: ctx.options.signal });
+          // Progress from raw stream events. Never subscribe to 'inputJson': the SDK then parses the partial input on
+          // every delta (its lazy getter), which is wasted work at best and a crash on unvalidated JSON at worst.
+          let chars = 0;
+          if (call.onProgress) {
+            stream.on('streamEvent', (ev) => {
+              if (ev.type === 'content_block_delta' && ev.delta.type === 'input_json_delta') { chars += ev.delta.partial_json.length; call.onProgress!(chars); }
+            });
+          }
+          message = materializeToolInputs(await stream.finalMessage());
+          break;
+        } catch (err) {
+          if (ctx.options.signal?.aborted || err instanceof Anthropic.APIUserAbortError) throw new CancelledError();
+          if (forced && err instanceof Anthropic.BadRequestError && /tool_choice/i.test(err.message)) {
+            forcedUnsupported.add(model);
+            // Outer loop will rebuild with auto tool_choice.
+            throw err;
+          }
+          if (isTransientConnectionError(err) && connectionTries < MAX_CONNECTION_RETRIES) {
+            connectionTries++;
+            const delay = Math.min(30_000, 1500 * 2 ** (connectionTries - 1));
+            logCall(ctx, call.step, {
+              model, attempt, connectionTries, delayMs: delay,
+              request: summarizeRequest(request), error: String(err), retry: 'connection',
+            });
+            ctx.emit('nodeProgress', { step: call.step, status: 'retry-connection', try: connectionTries, delayMs: delay, error: String(err).slice(0, 160) });
+            await sleep(delay, ctx.options.signal);
+            continue;
+          }
+          throw err;
+        }
       }
-      message = materializeToolInputs(await stream.finalMessage());
     } catch (err) {
       if (ctx.options.signal?.aborted || err instanceof Anthropic.APIUserAbortError) throw new CancelledError();
       if (forced && err instanceof Anthropic.BadRequestError && /tool_choice/i.test(err.message)) {
         forcedUnsupported.add(model);
         attempt--;
-        continue;
-      }
-      // Stream drops ("terminated", ECONNRESET, …) are transient; the SDK's HTTP retries do not cover them.
-      // Retry inside the attempt loop (same as a validation retry), up to the existing attempt budget.
-      const msg = err instanceof Error ? err.message : String(err);
-      if (/terminated|ECONNRESET|ETIMEDOUT|EPIPE|socket hang up|network|fetch failed/i.test(msg) && attempt < 2) {
-        logCall(ctx, call.step, { model, attempt, request: summarizeRequest(request), error: String(err), retry: 'connection' });
-        problems.push(`connection: ${msg.slice(0, 120)}`);
         continue;
       }
       logCall(ctx, call.step, { model, attempt, request: summarizeRequest(request), error: String(err) });
