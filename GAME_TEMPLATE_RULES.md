@@ -183,6 +183,7 @@ export const replaySeed = 'replay'; // optional: the seed this.rng uses during r
 - A level passes on its `levelComplete` (or the winning `gameOver` on the last level) within the last step + 15 s. Physics-style games get 3 attempts, others 1.
 - Level content must be deterministic (hand-made data); replays seed `this.rng` with `replaySeed` (default `'replay'`).
 - The file is imported in Node.js (by check:game R14 and the replay): plain TypeScript only, no Phaser imports (directly or through the files it imports).
+- **Top-down real-time grid games (arcade `gravityY: 0`, char grids with `S` / objectives):** never invent key-hold durations. Compute them with `solveTopDownGrid` / `solveTopDownLose` from `core/solver` over `LEVELS[].grid` + `TUNING.world.tileSize` + `TUNING.player.speed` + `TUNING.player.diagonalFactor`. Path speed when both axes are held is `speed * diagonalFactor * √2` (≈ `speed` when `diagonalFactor ≈ 1/√2`) — do not treat the per-axis component as path speed. Unsolvable levels must throw; never ship a fake success. The generator writes this file for qualifying games.
 - **Turn-based puzzles with deterministic rules (push, slide, swap, toggle, rotate…): never work moves out by hand.** Keep the rules in a pure class in `entities/` (no Phaser) with `clone()` and `key()`, use that same class in the scene, and compute every level's moves in solutions.ts:
   ```ts
   import { keySteps, solveBfs } from '@/game/core/solver';

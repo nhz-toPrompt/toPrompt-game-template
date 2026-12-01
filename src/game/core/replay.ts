@@ -54,16 +54,28 @@ const WALL_LIMIT_FACTOR = 4; // safety net if the game clock stalls (e.g. paused
 const LOOP_STALL_MS = 5000;
 /** The level's scene must be created within this long. */
 const START_LIMIT_MS = 30_000;
-const TRACE_MAX = 30;
+const TRACE_MAX = 40;
 const GROUP_MAX = 12;
+const PLAYER_TEX = /^(player|astronaut|hero|rider|bike|cat|ship|craft|avatar)/i;
+const OBJECTIVE_STAT = /\b(node|nodes|crystal|crystals|resource|resources|key|keys|gem|gems|collected|activated|power)\b/i;
 
 /** Compact, JSON-safe state of a scene for replay traces. */
-function describeScene(scene: Phaser.Scene | undefined, stats: Record<string, string | number>): unknown {
-  if (!scene) return { scene: null, stats };
+function describeScene(
+  scene: Phaser.Scene | undefined,
+  stats: Record<string, string | number>,
+  events: string[],
+): unknown {
+  if (!scene) return { scene: null, stats, events: events.slice(-8) };
   const custom = (scene as unknown as { debugState?: () => unknown }).debugState;
   if (typeof custom === 'function') {
-    try { return { scene: scene.scene.key, stats, state: JSON.parse(JSON.stringify(custom.call(scene) ?? null)) }; }
-    catch (e) { return { scene: scene.scene.key, stats, debugStateError: String(e) }; }
+    try {
+      return {
+        scene: scene.scene.key, stats, events: events.slice(-8),
+        state: JSON.parse(JSON.stringify(custom.call(scene) ?? null)),
+      };
+    } catch (e) {
+      return { scene: scene.scene.key, stats, events: events.slice(-8), debugStateError: String(e) };
+    }
   }
   const groups: Record<string, string[]> = {};
   const texts: string[] = [];
@@ -82,10 +94,16 @@ function describeScene(scene: Phaser.Scene | undefined, stats: Record<string, st
     }
   };
   visit(scene.children.list);
+  let player: string | undefined;
+  for (const [k, v] of Object.entries(groups)) {
+    if (PLAYER_TEX.test(k) && v.length === 1) { player = v[0]; break; }
+  }
+  const objectives: Record<string, string | number> = {};
+  for (const [k, v] of Object.entries(stats)) if (OBJECTIVE_STAT.test(k)) objectives[k] = v;
   const sprites: Record<string, string[] | string> = {};
   // Smallest groups first: the player, enemies and crates come before tiles and decoration.
   for (const [k, v] of Object.entries(groups).sort((a, b) => a[1].length - b[1].length)) sprites[k] = v.length > GROUP_MAX ? `×${v.length}` : v;
-  return { scene: scene.scene.key, stats, sprites, texts };
+  return { scene: scene.scene.key, player, stats, objectives, events: events.slice(-8), sprites, texts };
 }
 
 export function createReplayApi(game: Phaser.Game): ReplayApi {
@@ -132,11 +150,12 @@ export function createReplayApi(game: Phaser.Game): ReplayApi {
       let done = false;
       const offs: Array<() => void> = [];
       const stats: Record<string, string | number> = {};
+      const events: string[] = [];
       const fed: string[] = [];
       const trace: TraceEntry[] = [];
       const snap = () => {
         if (trace.length >= TRACE_MAX) return;
-        trace.push({ after: fed.slice(-6).join(', ') || '(nothing yet)', t: Math.round(elapsed), state: describeScene(activeScene(), { ...stats }) });
+        trace.push({ after: fed.slice(-6).join(', ') || '(nothing yet)', t: Math.round(elapsed), state: describeScene(activeScene(), { ...stats }, events) });
       };
 
       const finish = (completed: boolean, reason: string) => {
@@ -172,12 +191,17 @@ export function createReplayApi(game: Phaser.Game): ReplayApi {
       const until = opts.until ?? 'level';
       offs.push(EventBus.on('stat', ({ key, value }) => {
         stats[key] = value;
+        if (OBJECTIVE_STAT.test(key)) events.push(`stat:${key}=${value}@${Math.round(elapsed)}`);
         if (started && typeof until === 'object' && key === until.stat && Number(value) >= until.min) finish(true, `${key} reached ${value}`);
       }));
-      offs.push(EventBus.on('dialog', (d) => { pendingDialog = d.id; }));
+      offs.push(EventBus.on('dialog', (d) => { pendingDialog = d.id; events.push(`dialog:${d.id}`); }));
       offs.push(EventBus.on('dialog-choice', ({ id }) => { if (id === pendingDialog) pendingDialog = null; }));
-      offs.push(EventBus.on('level-complete', (p) => { if (started && until === 'level' && p.level === n) finish(true, 'level-complete'); }));
+      offs.push(EventBus.on('level-complete', (p) => {
+        events.push(`level-complete:${p.level}`);
+        if (started && until === 'level' && p.level === n) finish(true, 'level-complete');
+      }));
       offs.push(EventBus.on('game-over', (p) => {
+        events.push(`game-over:${p.won ? 'won' : 'lost'}`);
         if (!started) return;
         if (until === 'level') finish(p.won, p.won ? 'game-over (won)' : 'game-over (lost)');
         else if (until === 'lose') finish(!p.won, p.won ? 'game-over (won) — expected a loss' : 'game-over (lost)');
