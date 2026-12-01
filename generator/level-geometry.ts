@@ -92,13 +92,16 @@ export function planHasStructuredGrids(plan: GamePlan): boolean {
   return plan.design.content.levels.some((l) => Array.isArray(l.grid) && l.grid.length > 0);
 }
 
-/** True when this plan should get generator-written top-down solutions (not LLM timings). */
+/** True when this plan should get generator-written continuous top-down solutions (not LLM timings). */
 export function isTopDownNavPlan(plan: GamePlan): boolean {
   if (plan.config.style === 'grid' || plan.config.style === 'story' || plan.config.style === 'pointer') return false;
   if (plan.config.style === 'physics') return false;
   const phys = plan.config.physics;
   if (phys.engine === 'matter') return false;
   if (phys.engine === 'arcade' && phys.gravityY !== 0) return false;
+  // Turn-based / one-tile-tween games use entities/Board + solveBfs — not continuous holds.
+  if (plan.files.some((f) => /Board\.ts$/i.test(f.path))) return false;
+  if (/tile[- ]?step|one.?tile|grid.?move|turn[- ]?based|tweenMs|90\s*ms tween/i.test(plan.design.coreLoop)) return false;
   return plan.config.levels >= 1 && plan.solutionsRequired;
 }
 

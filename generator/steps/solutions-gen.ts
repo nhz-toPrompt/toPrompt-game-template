@@ -64,8 +64,9 @@ export async function step(input: { plan: GamePlan }, ctx: RunContext): Promise<
   if (!levelsSrc || !tuningSrc) {
     return { applied: false, reason: 'levels.ts or tuning.ts missing', errors: [], levels: 0 };
   }
-  if (ctx.workspace.read(GAME + 'entities/Board.ts') && /solveBfs/.test(ctx.workspace.read(GAME + SOLUTIONS) ?? '')) {
-    return { applied: false, reason: 'Board + solveBfs solutions already present', errors: [], levels: 0 };
+  // Tile-step / puzzle Board games must keep solveBfs solutions — never overwrite with continuous holds.
+  if (ctx.workspace.read(GAME + 'entities/Board.ts')) {
+    return { applied: false, reason: 'entities/Board.ts present — use solveBfs, not solveTopDownGrid', errors: [], levels: 0 };
   }
   if (!levelsLookTopDownNav(levelsSrc)) {
     return { applied: false, reason: 'levels.ts grids are not top-down S+(N|P|G) layouts', errors: [], levels: 0 };
