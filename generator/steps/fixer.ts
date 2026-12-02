@@ -86,10 +86,12 @@ export function hint(e: CheckError): string {
 }
 
 export async function step(input: FixInput, ctx: RunContext): Promise<FixOutput> {
-  const model = fixModel(input.kind, input.round);
+  const files = filesForFix(ctx, input);
+  const maxFileBytes = files.reduce((m, f) => Math.max(m, Buffer.byteLength(ctx.workspace.read(GAME + f) ?? '')), 0);
+  // Haiku truncates write_files JSON when rewriting large files (e.g. 25KB+ sprites.ts); use Sonnet directly.
+  const model: ModelRole = maxFileBytes > 20_000 ? 'sonnet' : fixModel(input.kind, input.round);
   const label = `fix-${input.kind}-${input.round}`;
   ctx.emit('nodeProgress', { step: 'fixer', status: 'start', kind: input.kind, round: input.round, model, errors: input.errors.length });
-  const files = filesForFix(ctx, input);
   const allowed = new Set(files);
   const errorList = input.errors.slice(0, 40)
     .map((e) => `- ${e.file}:${e.line} ${e.rule} ${e.message}\n  hint: ${hint(e)}`).join('\n');

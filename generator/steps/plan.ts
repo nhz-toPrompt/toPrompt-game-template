@@ -112,10 +112,10 @@ export function validatePlan(g: GamePlan, t: TriageResult, prompt = ''): string 
       const markers = gridMarkers(l.grid);
       const starts = markers['S'] ?? [];
       if (starts.length === 1) {
-        for (const ch of ['N', 'P', 'G', 'E', 'X']) {
+        for (const ch of ['N', 'P', 'G', 'E', 'X', 'C']) {
           for (const p of markers[ch] ?? []) {
             if (!astarGrid(l.grid, starts[0], p)) {
-              errs.push(`level ${l.n}: '${ch}' at (${p.c},${p.r}) is not reachable from S on plan.grid — open a path (do not wall in the exit)`);
+              errs.push(`level ${l.n}: '${ch}' at (${p.c},${p.r}) is not reachable from S on plan.grid — open a path (do not wall in objectives or collectibles)`);
             }
           }
         }

@@ -95,14 +95,18 @@ function solveLevel(n: number): SolutionStep[] {
     moves: DIRS,
     next: (b, dir) => {
       const c = b.clone();
-      // Prefer canMove + move (Astro-style) or move().moved (sokoban-style).
-      if (typeof (c as { canMove?: (d: Dir) => boolean }).canMove === 'function') {
-        if (!(c as { canMove: (d: Dir) => boolean }).canMove(dir)) return null;
-        (c as { move: (d: Dir) => unknown }).move(dir);
+      const dyn = c as unknown as {
+        canMove?: (d: Dir) => boolean;
+        move: (d: Dir) => { moved?: boolean } | boolean | void;
+      };
+      // Prefer canMove + move (tile-adventure style) or move().moved (sokoban style).
+      if (typeof dyn.canMove === 'function') {
+        if (!dyn.canMove(dir)) return null;
+        dyn.move(dir);
         return c;
       }
-      const r = (c as { move: (d: Dir) => { moved: boolean } }).move(dir);
-      return r.moved ? c : null;
+      const r = dyn.move(dir);
+      return (typeof r === 'boolean' ? r : !!r?.moved) ? c : null;
     },
     isGoal: (b) => !!(b as { solved: boolean }).solved,
     key: (b) => (b as { key: () => string }).key(),
@@ -267,8 +271,10 @@ function writeContinuousSolutions(ctx: RunContext, plan: GamePlan): SolutionsGen
     'function objectives(grid: string[]) {',
     '  const join = grid.join("");',
     '  const has = (ch: string) => join.includes(ch);',
+    '  const crystalGate = has("C") && has("P") && /crystal|collect|resource|pickup/i.test(GOAL_TEXT);',
     '  if (has("P") && has("G")) return { objectiveChars: ["P", "G"], interactChars: "" };',
     '  if (has("N") && has("P")) return { objectiveChars: ["N", "P"], interactChars: "N" };',
+    '  if (crystalGate) return { objectiveChars: ["C", "P"], interactChars: "" };',
     '  if (has("G")) return { objectiveChars: ["G"], interactChars: "" };',
     '  if (has("P")) return { objectiveChars: ["P"], interactChars: "" };',
     '  if (has("N")) return { objectiveChars: ["N"], interactChars: "N" };',
