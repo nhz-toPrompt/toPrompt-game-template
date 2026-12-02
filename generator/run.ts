@@ -114,9 +114,9 @@ export async function runOne(req: RunRequest, options: RunOptions, onEvent?: (e:
     return out;
   };
 
-  const runChecks = async (gp?: GamePlan) => {
+  const runChecks = async (gp?: GamePlan, opts?: { skipSolutionsRegen?: boolean }) => {
     ctx.checkCancelled();
-    if (gp) await regenSolutions(gp);
+    if (gp && !opts?.skipSolutionsRegen) await regenSolutions(gp);
     ws.flush(ctx.appDir);
     const c = await checks.step({}, ctx);
     if (gp) {
@@ -224,9 +224,13 @@ export async function runOne(req: RunRequest, options: RunOptions, onEvent?: (e:
       ctx.checkCancelled();
       current = 'fixer';
       report.fixerRounds.runtime++;
-      await fixer.step({ kind: 'runtime', round: report.fixerRounds.runtime, plan: gp, errors: runtimeCauses(pt), runtimeReport: pt.report }, ctx);
+      const fixOut = await fixer.step({ kind: 'runtime', round: report.fixerRounds.runtime, plan: gp, errors: runtimeCauses(pt), runtimeReport: pt.report }, ctx);
+      const editedSolutionsOnly = fixOut.written.includes('data/solutions.ts')
+        && !fixOut.written.includes('data/levels.ts')
+        && !fixOut.written.includes('data/tuning.ts')
+        && !fixOut.written.includes('entities/Board.ts');
       current = 'checks';
-      c = await fixStatic(gp, await runChecks(gp));
+      c = await fixStatic(gp, await runChecks(gp, { skipSolutionsRegen: editedSolutionsOnly }));
       if (!c.ok) return fail('checks', `${c.errors.length} check error(s) after a runtime fix`);
       current = 'playtest';
       pt = await playtest.step({ plan: gp, round: report.fixerRounds.runtime }, ctx);

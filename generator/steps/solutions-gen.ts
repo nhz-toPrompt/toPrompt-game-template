@@ -185,7 +185,7 @@ function writeContinuousSolutions(ctx: RunContext, plan: GamePlan): SolutionsGen
   for (const g of grids) {
     try {
       const { objectiveChars, interactChars } = inferTopDownObjectives(g.grid, goalText);
-      const steps = solveTopDownGrid({
+      const baseOpts = {
         label: `level ${g.n}`,
         grid: g.grid,
         tileSize: tuning.tileSize,
@@ -193,7 +193,14 @@ function writeContinuousSolutions(ctx: RunContext, plan: GamePlan): SolutionsGen
         diagonalFactor: tuning.diagonalFactor,
         objectiveChars,
         interactChars,
-      });
+      };
+      // Prefer routing around enemy/hazard tiles ('A','E','H') so open-loop replay doesn't walk into aliens.
+      let steps: SolutionStep[];
+      try {
+        steps = solveTopDownGrid({ ...baseOpts, solidChars: '#AEH' });
+      } catch {
+        steps = solveTopDownGrid(baseOpts);
+      }
       ref.push({ n: g.n, steps: steps.length, lastAt: steps.reduce((m, s) => Math.max(m, s.at), 0) });
     } catch (e) {
       errors.push({
@@ -288,7 +295,9 @@ function writeContinuousSolutions(ctx: RunContext, plan: GamePlan): SolutionsGen
     '  const { tileSize, speed, diagonalFactor } = nav();',
     '  const grid = gridOf(level);',
     '  const { objectiveChars, interactChars } = objectives(grid);',
-    '  return solveTopDownGrid({ label: `level ${n}`, grid, tileSize, speed, diagonalFactor, objectiveChars, interactChars });',
+    '  const base = { label: `level ${n}`, grid, tileSize, speed, diagonalFactor, objectiveChars, interactChars };',
+    '  try { return solveTopDownGrid({ ...base, solidChars: "#AEH" }); }',
+    '  catch { return solveTopDownGrid(base); }',
     '}',
     '',
     'export const solutions: Record<number, SolutionStep[]> = Object.fromEntries(',
