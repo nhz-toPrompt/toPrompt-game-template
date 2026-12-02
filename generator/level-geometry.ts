@@ -150,7 +150,7 @@ export function workspaceIsTileStep(wsRead: (path: string) => string | undefined
   const tuning = wsRead('src/game/data/tuning.ts') ?? '';
   if (/tweenMs\s*:/.test(tuning)) return true;
   const solutions = wsRead('src/game/data/solutions.ts') ?? '';
-  if (/solveBfs/.test(solutions)) return true;
+  if (/\bsolveBfs\s*\(/.test(solutions)) return true;
   return false;
 }
 

@@ -42,8 +42,9 @@ export function modelId(role: ModelRole): string {
 
 let client: Anthropic | null = null;
 function getClient(): Anthropic {
-  // SDK retries 408/409/429/5xx and connection errors with backoff; 10-minute timeout per attempt.
-  client ??= new Anthropic({ maxRetries: 4, timeout: 10 * 60 * 1000 });
+  // Outer loop retries transient connection errors with logging; keep per-attempt timeout bounded
+  // so a stalled TCP stream fails over in 4 min instead of hanging silently for 40 min.
+  client ??= new Anthropic({ maxRetries: 2, timeout: 4 * 60 * 1000 });
   return client;
 }
 

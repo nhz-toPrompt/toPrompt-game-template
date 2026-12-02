@@ -124,15 +124,15 @@ export function validatePlan(g: GamePlan, t: TriageResult, prompt = ''): string 
     }
     // Crate-on-target grid puzzles (Sokoban/ice-push): every level must have targets matching its crates.
     const isCrateTargetPuzzle = c.style === 'grid' && (
-      g.design.content.levels.some((l) => l.grid && l.grid.join('').includes('C') && l.grid.join('').includes('T'))
+      g.design.content.levels.some((l) => l.grid && /[Cc]/.test(l.grid.join('')) && /[Tt]/.test(l.grid.join('')))
       || (/\b(crate|box|block)s?\b/i.test(g.design.coreLoop) && /\btargets?\b/i.test(g.design.coreLoop))
     );
     if (isCrateTargetPuzzle) {
       for (const l of g.design.content.levels) {
         if (!l.grid?.length) continue;
-        const m = gridMarkers(l.grid, 'CT');
-        const crates = m['C']?.length ?? 0;
-        const targets = m['T']?.length ?? 0;
+        const m = gridMarkers(l.grid, 'CcTt');
+        const crates = (m['C']?.length ?? 0) + (m['c']?.length ?? 0);
+        const targets = (m['T']?.length ?? 0) + (m['t']?.length ?? 0);
         if (crates < 1) errs.push(`level ${l.n}: crate-target grid has no 'C' crate`);
         if (targets < 1) errs.push(`level ${l.n}: crate-target grid has no 'T' target — add ${Math.max(1, crates)} 'T' target(s)`);
         else if (targets < crates) errs.push(`level ${l.n}: grid has ${crates} crate(s) ('C') but only ${targets} target(s) ('T') — need at least as many 'T' targets as 'C' crates`);
