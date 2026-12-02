@@ -80,6 +80,10 @@ export interface StructuredCall<T> {
   images?: ImageInput[];
   tool: { name: string; description: string; schema: z.ZodType<T> };
   maxTokens: number;
+  /** Optional input normalizer/repair run before zod validation (e.g. recovering leaked XML params). */
+  normalizeInput?: (raw: unknown) => unknown;
+  /** Optional extra repair instruction appended to zod validation failures on retry. */
+  repairHint?: (issues: string, raw: unknown) => string | null;
   /** Extra semantic validation; return an error message to send back to the model once. */
   validate?: (data: T) => string | null;
   /** One more retry (3 attempts) when the second attempt fails for a different reason than the first. */
@@ -207,9 +211,13 @@ export async function callStructured<T>(ctx: RunContext, call: StructuredCall<T>
     else if (message.stop_reason === 'max_tokens') problem = `Your output was cut off at max_tokens (${call.maxTokens}). Call ${call.tool.name} again with a shorter, complete answer.`;
     else if (!block) problem = `You must call the ${call.tool.name} tool.`;
     else {
-      const parsed = call.tool.schema.safeParse(block.input);
-      if (!parsed.success) problem = `The ${call.tool.name} input failed validation:\n${formatZodIssues(parsed.error.issues)}`;
-      else {
+      const normalized = call.normalizeInput ? call.normalizeInput(block.input) : block.input;
+      const parsed = call.tool.schema.safeParse(normalized);
+      if (!parsed.success) {
+        const issues = formatZodIssues(parsed.error.issues);
+        const hint = call.repairHint?.(issues, block.input);
+        problem = `The ${call.tool.name} input failed validation:\n${issues}${hint ? `\n\n${hint}` : ''}`;
+      } else {
         data = parsed.data;
         problem = call.validate?.(data) ?? null;
       }
@@ -304,4 +312,109 @@ export function summarizeRequest(r: Anthropic.MessageCreateParamsNonStreaming) {
 
 function formatZodIssues(issues: ReadonlyArray<{ path: PropertyKey[]; message: string }>): string {
   return issues.slice(0, 30).map((i) => `- ${i.path.map(String).join('.') || '(root)'}: ${i.message}`).join('\n');
+}
+
+function tryParseJsonArray(text: string): unknown[] | null {
+  const s = text.trim();
+  if (!s.startsWith('[')) return null;
+  // Strip any trailing leaked XML closing tag (e.g. `</parameter>`).
+  const end = s.lastIndexOf(']');
+  if (end < 0) return null;
+  const candidate = s.slice(0, end + 1);
+  for (const attempt of [candidate, repairJsonControlChars(candidate)]) {
+    try {
+      const parsed = JSON.parse(attempt);
+      if (Array.isArray(parsed)) return parsed;
+    } catch { /* try next */ }
+  }
+  return null;
+}
+
+/**
+ * Recover malformed `write_files` tool inputs before zod validation:
+ * - Haiku occasionally leaks `</notes>\n<parameter name="files">[...]` inside the `notes` string,
+ *   leaving top-level `files` undefined.
+ * - Models occasionally stringify `files`, rename `files` (`changes`/`patches`/`edits`), or pass a
+ *   single `{ path, content }` object.
+ * - Individual entries may use `file`/`filePath`/`filename` or `code`/`text`/`contents`, or prefix `src/game/`.
+ */
+export function normalizeWriteFilesInput(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
+  const obj: Record<string, unknown> = { ...(raw as Record<string, unknown>) };
+
+  // 1. Stringified `files` field.
+  if (typeof obj.files === 'string') {
+    const parsed = tryParseJsonArray(obj.files);
+    if (parsed) obj.files = parsed;
+  }
+
+  // 2. Missing `files`: check common alias keys or single-file shape.
+  if (!Array.isArray(obj.files)) {
+    for (const alias of ['changes', 'patches', 'updated_files', 'updatedFiles', 'edits', 'file_writes', 'outputs']) {
+      const v = obj[alias];
+      if (Array.isArray(v)) { obj.files = v; break; }
+      if (typeof v === 'string') {
+        const parsed = tryParseJsonArray(v);
+        if (parsed) { obj.files = parsed; break; }
+      }
+    }
+    if (!Array.isArray(obj.files) && typeof obj.path === 'string' && typeof obj.content === 'string') {
+      obj.files = [{ path: obj.path, content: obj.content }];
+    }
+  }
+
+  // 3. Still missing `files`: recover leaked `<parameter name="files">[...]` or JSON array inside `notes`.
+  if (!Array.isArray(obj.files) && typeof obj.notes === 'string') {
+    const notes = obj.notes;
+    const markers = [
+      /<parameter\s+name=["']files["']\s*>\s*/i,
+      /<\/notes>\s*(?:<parameter[^>]*>\s*)?/i,
+      /"files"\s*:\s*/,
+    ];
+    for (const re of markers) {
+      const m = re.exec(notes);
+      if (!m) continue;
+      const tail = notes.slice(m.index + m[0].length);
+      const arrStart = tail.indexOf('[');
+      if (arrStart < 0) continue;
+      const parsed = tryParseJsonArray(tail.slice(arrStart));
+      if (parsed && parsed.length > 0) {
+        obj.files = parsed;
+        obj.notes = notes.slice(0, m.index).trim();
+        break;
+      }
+    }
+  }
+
+  // 4. Normalize each file entry's keys and strip accidental `src/game/` prefix.
+  if (Array.isArray(obj.files)) {
+    obj.files = obj.files.map((item) => {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
+      const f = { ...(item as Record<string, unknown>) };
+      if (typeof f.path !== 'string') {
+        for (const k of ['file', 'filePath', 'filepath', 'filename', 'name']) {
+          if (typeof f[k] === 'string') { f.path = f[k]; break; }
+        }
+      }
+      if (typeof f.content !== 'string') {
+        for (const k of ['code', 'text', 'source', 'contents', 'body']) {
+          if (typeof f[k] === 'string') { f.content = f[k]; break; }
+        }
+      }
+      if (typeof f.path === 'string' && f.path.startsWith('src/game/')) {
+        f.path = f.path.slice('src/game/'.length);
+      }
+      return f;
+    });
+  }
+
+  return obj;
+}
+
+export function writeFilesRepairHint(issues: string, raw: unknown): string | null {
+  if (!/\bfiles\b/.test(issues)) return null;
+  const hasNotesOnly = raw && typeof raw === 'object' && !Array.isArray(raw) && !('files' in (raw as Record<string, unknown>));
+  return hasNotesOnly
+    ? 'CRITICAL: Your write_files call omitted the required top-level `files` array (do NOT put `<parameter name="files">` or file JSON inside `notes`). Keep `notes` to 3–5 short plain-text lines with no XML tags or code, and pass `files` as a top-level JSON array of `{ "path": "...", "content": "..." }` objects.'
+    : 'Pass `files` as a non-empty top-level JSON array of `{ "path": "...", "content": "..." }` objects (paths relative to src/game/).';
 }

@@ -65,7 +65,7 @@ export function extractGridsDetailed(src: string): ExtractGridsResult {
       grid: rows,
       cols,
       rows: rows.length,
-      markers: gridMarkers(rows),
+      markers: gridMarkers(rows, 'SNPACGEXTH'),
     });
   }
   return { grids, malformed };
@@ -255,7 +255,7 @@ export function validatePlanAgainstLevels(plan: GamePlan, levelsSrc: string | un
     }
     if ((g.markers['S']?.length ?? 0) === 1) {
       const start = g.markers['S'][0];
-      for (const ch of ['N', 'P', 'G', 'E', 'X']) {
+      for (const ch of ['N', 'P', 'G', 'E', 'X', 'C', 'T']) {
         for (const p of g.markers[ch] ?? []) {
           if (!astarGrid(g.grid, start, p)) {
             issues.push({ rule: 'R16', file, line: 1, message: `${tag}: '${ch}' at (${p.c},${p.r}) is not reachable from S — level is unsolvable` });

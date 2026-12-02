@@ -9,7 +9,7 @@
 import ts from 'typescript';
 import type { RunContext } from '../context';
 import { exampleFiles } from '../examples';
-import { callStructured, type SystemPart } from '../llm';
+import { callStructured, normalizeWriteFilesInput, writeFilesRepairHint, type SystemPart } from '../llm';
 import { loadPrompt, rulesDoc } from '../prompt-loader';
 import { WriteFiles, type GamePlan } from '../schemas';
 import { solutionsHandledByPipeline } from './solutions-gen';
@@ -111,6 +111,8 @@ async function codeCall(ctx: RunContext, plan: GamePlan, system: SystemPart[], c
       : `${p.system}\n\n${p.user}`,
     tool: { name: 'write_files', description: 'Write complete source files (paths relative to src/game/).', schema: WriteFiles },
     maxTokens: 64000,
+    normalizeInput: normalizeWriteFilesInput,
+    repairHint: writeFilesRepairHint,
     onProgress: (chars) => {
       if (chars - lastReport >= 4000) { lastReport = chars; ctx.emit('nodeProgress', { step: 'code', status: 'streaming', label: call.label, chars }); }
     },

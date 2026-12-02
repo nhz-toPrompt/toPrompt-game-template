@@ -8,7 +8,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { RunContext } from '../context';
-import { callStructured, type ImageInput } from '../llm';
+import { callStructured, normalizeWriteFilesInput, writeFilesRepairHint, type ImageInput } from '../llm';
 import { loadPrompt, rulesDoc } from '../prompt-loader';
 import { FixWriteFiles, LooksReview, type GamePlan, type LooksScores } from '../schemas';
 import { isEditableGamePath, lastWins, writeProblems } from '../workspace';
@@ -90,6 +90,8 @@ export async function fix(input: { plan: GamePlan; review: LooksReview; shots: s
     images: shotImages(input.shots),
     tool: { name: 'write_files', description: 'Write the complete changed files (paths relative to src/game/).', schema: FixWriteFiles },
     maxTokens: 64000,
+    normalizeInput: normalizeWriteFilesInput,
+    repairHint: writeFilesRepairHint,
     onProgress: (chars) => {
       if (chars - lastReport >= 4000) { lastReport = chars; ctx.emit('nodeProgress', { step: 'looks', status: 'streaming', phase: 'fix', chars }); }
     },

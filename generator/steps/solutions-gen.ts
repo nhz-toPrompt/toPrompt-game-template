@@ -214,6 +214,7 @@ function writeContinuousSolutions(ctx: RunContext, plan: GamePlan): SolutionsGen
         tileSize: tuning.tileSize,
         speed: tuning.speed,
         diagonalFactor: tuning.diagonalFactor,
+        hazardChars: 'AEH',
       });
       canLose = true;
     } catch (e) {
@@ -305,7 +306,7 @@ function writeContinuousSolutions(ctx: RunContext, plan: GamePlan): SolutionsGen
       'export const lose: LoseSpec = {',
       '  steps: (() => {',
       '    const { tileSize, speed, diagonalFactor } = nav();',
-      "    return solveTopDownLose({ label: 'lose', grid: gridOf(LEVELS[0]), tileSize, speed, diagonalFactor });",
+      "    return solveTopDownLose({ label: 'lose', grid: gridOf(LEVELS[0]), tileSize, speed, diagonalFactor, hazardChars: 'AEH' });",
       '  })(),',
       '  withinMs: 45_000,',
       '};',

@@ -5,7 +5,7 @@
  * LangGraph port: like validate_and_fix — deterministic checks first, Haiku first-try, Sonnet fallback.
  */
 import type { RunContext } from '../context';
-import { callStructured } from '../llm';
+import { callStructured, LlmOutputError, normalizeWriteFilesInput, writeFilesRepairHint } from '../llm';
 import type { ModelRole } from '../pricing';
 import { loadPrompt, rulesDoc } from '../prompt-loader';
 import { geometryFixerContext } from '../level-geometry';
@@ -114,13 +114,17 @@ export async function step(input: FixInput, ctx: RunContext): Promise<FixOutput>
   ].join('\n');
   const p = loadPrompt('fix', { task });
   let lastReport = 0;
-  const out = await callStructured(ctx, {
+  let usedModel: ModelRole = model;
+  const runFixCall = (role: ModelRole) => callStructured(ctx, {
     step: label,
-    role: model,
+    role,
     system: [{ text: rulesDoc(ctx.repoRoot), cache: true }, { text: p.system }],
     user: p.user,
     tool: { name: 'write_files', description: 'Write the complete fixed files (paths relative to src/game/).', schema: FixWriteFiles },
-    maxTokens: model === 'haiku' ? 32000 : 64000,
+    maxTokens: role === 'haiku' ? 32000 : 64000,
+    normalizeInput: normalizeWriteFilesInput,
+    repairHint: writeFilesRepairHint,
+    extraRetryOnNewProblem: true,
     onProgress: (chars) => {
       if (chars - lastReport >= 4000) { lastReport = chars; ctx.emit('nodeProgress', { step: 'fixer', status: 'streaming', kind: input.kind, round: input.round, chars }); }
     },
@@ -131,12 +135,25 @@ export async function step(input: FixInput, ctx: RunContext): Promise<FixOutput>
       return errs.length ? errs.join('\n') : null;
     },
   });
+  let out: FixWriteFiles;
+  try {
+    out = await runFixCall(model);
+  } catch (err) {
+    if (err instanceof LlmOutputError && model === 'haiku') {
+      ctx.emit('nodeProgress', { step: 'fixer', status: 'fallback-sonnet', kind: input.kind, round: input.round, reason: err.message.slice(0, 200) });
+      usedModel = 'sonnet';
+      lastReport = 0;
+      out = await runFixCall('sonnet');
+    } else {
+      throw err;
+    }
+  }
   const { files: outFiles, repeated } = lastWins(out.files);
   if (repeated.length) ctx.emit('nodeProgress', { step: 'fixer', status: 'repeated-paths', files: repeated });
   for (const f of outFiles) {
     ctx.workspace.write(GAME + f.path, f.content, label);
     ctx.emit('fileGenerated', { path: GAME + f.path, bytes: Buffer.byteLength(f.content), step: label });
   }
-  ctx.emit('nodeProgress', { step: 'fixer', status: 'done', kind: input.kind, round: input.round, files: outFiles.map((f) => f.path) });
-  return { written: outFiles.map((f) => f.path), model };
+  ctx.emit('nodeProgress', { step: 'fixer', status: 'done', kind: input.kind, round: input.round, files: outFiles.map((f) => f.path), model: usedModel });
+  return { written: outFiles.map((f) => f.path), model: usedModel };
 }

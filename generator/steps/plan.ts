@@ -5,6 +5,7 @@
 import { astarGrid, gridMarkers } from '../../src/game/core/solver';
 import type { RunContext } from '../context';
 import { exampleSummary } from '../examples';
+import { isContinuousTopDownPlan } from '../level-geometry';
 import { callStructured } from '../llm';
 import { loadPrompt, rulesDoc } from '../prompt-loader';
 import { GamePlan, type TriageResult } from '../schemas';
@@ -107,18 +108,45 @@ export function validatePlan(g: GamePlan, t: TriageResult, prompt = ''): string 
       const sCount = (flat.match(/S/g) ?? []).length;
       if (sCount !== 1) errs.push(`level ${l.n}: grid must contain exactly one 'S' spawn (found ${sCount})`);
       if (!l.tileSize) errs.push(`level ${l.n}: set tileSize (logical px) to match TUNING.world.tileSize`);
-      // Walkability: every N/P/G (and for grid puzzles, goals the player must reach) must be path-connected from S.
+      // Walkability: every N/P/G/E/X/C/T must be path-connected from S (no walled-in rooms).
       // Rejecting unsolvable plan grids here avoids an R16 deadlock (code must match a plan nobody can beat).
-      const markers = gridMarkers(l.grid);
+      const markers = gridMarkers(l.grid, 'SNPACGEXTH');
       const starts = markers['S'] ?? [];
       if (starts.length === 1) {
-        for (const ch of ['N', 'P', 'G', 'E', 'X', 'C']) {
+        for (const ch of ['N', 'P', 'G', 'E', 'X', 'C', 'T']) {
           for (const p of markers[ch] ?? []) {
             if (!astarGrid(l.grid, starts[0], p)) {
               errs.push(`level ${l.n}: '${ch}' at (${p.c},${p.r}) is not reachable from S on plan.grid — open a path (do not wall in objectives or collectibles)`);
             }
           }
         }
+      }
+    }
+    // Crate-on-target grid puzzles (Sokoban/ice-push): every level must have targets matching its crates.
+    const isCrateTargetPuzzle = c.style === 'grid' && (
+      g.design.content.levels.some((l) => l.grid && l.grid.join('').includes('C') && l.grid.join('').includes('T'))
+      || (/\b(crate|box|block)s?\b/i.test(g.design.coreLoop) && /\btargets?\b/i.test(g.design.coreLoop))
+    );
+    if (isCrateTargetPuzzle) {
+      for (const l of g.design.content.levels) {
+        if (!l.grid?.length) continue;
+        const m = gridMarkers(l.grid, 'CT');
+        const crates = m['C']?.length ?? 0;
+        const targets = m['T']?.length ?? 0;
+        if (crates < 1) errs.push(`level ${l.n}: crate-target grid has no 'C' crate`);
+        if (targets < 1) errs.push(`level ${l.n}: crate-target grid has no 'T' target — add ${Math.max(1, crates)} 'T' target(s)`);
+        else if (targets < crates) errs.push(`level ${l.n}: grid has ${crates} crate(s) ('C') but only ${targets} target(s) ('T') — need at least as many 'T' targets as 'C' crates`);
+      }
+    }
+    // Continuous top-down games with lives HUD need at least one hazard ('A'/'E'/'H') on level 1's grid
+    // so grid is the SSOT and deterministic lose proof (solveTopDownLose) can reach a threat.
+    const hasLives = c.hud.some((h) => h.format === 'hearts' || /\b(lives?|hearts?|shields?|health|hp)\b/i.test(h.key + ' ' + h.label));
+    const l1 = g.design.content.levels[0];
+    if (hasLives && isContinuousTopDownPlan(g) && l1?.grid?.length) {
+      const m1 = gridMarkers(l1.grid, 'SAEH');
+      const hazards = (m1['A']?.length ?? 0) + (m1['E']?.length ?? 0) + (m1['H']?.length ?? 0);
+      if (hazards < 1) {
+        errs.push(`level ${l1.n}: continuous top-down game with lives/hearts HUD must place at least one enemy/hazard marker ('A') directly in plan.grid (not only a side array) so deterministic lose proof can reach it`);
       }
     }
   }
