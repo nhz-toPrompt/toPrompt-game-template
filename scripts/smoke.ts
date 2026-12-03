@@ -1,15 +1,17 @@
 /**
- * pnpm smoke [--url http://localhost:3000] [--profile normal|cpu4x|nogpu|all] [--seconds 10] [--out smoke-report.json]
+ * pnpm smoke [--url http://localhost:3000] [--profile normal|headless|ci|cpu4x|nogpu|all] [--seconds 10] [--out smoke-report.json]
  * pnpm smoke --url https://orbital-eat.base44.app --profile normal --baseline   (frame timing only)
  *
  * Runtime + smoothness test with Playwright (as a library). Starts `next dev` itself when no --url is given.
  *
  * Profiles
- *   normal  headed Chromium, GPU on, DPR 2      pass: avg ≥ 58 fps and ≤ 2 frames > 25 ms (after a 2 s warm-up)
- *   cpu4x   normal + CDP CPU throttling ×4      report only (target avg ≥ 50 fps; warns when under)
- *   nogpu   headless, --disable-gpu, DPR 1      pass: renderer 'canvas', avg ≥ 30 fps, ≤ 5 frames > 50 ms
- *   cpu6x   normal + CPU ×6 on /dev-harness/stress (3000 particles, 400 sprites; dev server only)
- *           pass: quality auto-downgrades to 'low' and avg ≥ 30 fps from 1 s after the switch
+ *   normal    headed Chromium, GPU on, DPR 2      pass: avg ≥ 58 fps and ≤ 2 frames > 25 ms (after a 2 s warm-up)
+ *   headless  headless Chromium + SwiftShader WebGL, DPR 1 (zero X11/$DISPLAY; alias: ci)
+ *             pass: avg ≥ 35 fps, p95 ≤ 45 ms, ≤ 5 frames > 50 ms
+ *   cpu4x     normal + CDP CPU throttling ×4      report only (target avg ≥ 50 fps; warns when under)
+ *   nogpu     headless, --disable-gpu, DPR 1      pass: renderer 'canvas', avg ≥ 30 fps, ≤ 5 frames > 50 ms
+ *   cpu6x     normal + CPU ×6 on /dev-harness/stress (3000 particles, 400 sprites; dev server only)
+ *             pass: quality auto-downgrades to 'low' and avg ≥ 30 fps from 1 s after the switch
  * `all` = normal, cpu4x, nogpu (the game). Run cpu6x on its own: it tests the foundation, not the game.
  * --shots <dir>  also save gameplay screenshots look-1.jpg / look-2.jpg (CSS size, JPEG) for the looks review;
  *                taken outside the measured frame window so they never cost a frame-time check.
@@ -17,11 +19,12 @@
 import type { ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { chromium, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { type Browser, type BrowserContext, type Page } from '@playwright/test';
 import { createRng, type Rng } from '../src/game/core/rng';
+import { launchPlaywrightBrowser, resolvePlaytestProfile } from './browser-profile';
 import { startDev, stopDev } from './dev-server';
 
-type ProfileName = 'normal' | 'cpu4x' | 'nogpu' | 'cpu6x';
+type ProfileName = 'normal' | 'headless' | 'cpu4x' | 'nogpu' | 'cpu6x';
 const ROOT = resolve(__dirname, '..');
 const WARMUP_MS = 2000;
 
@@ -30,9 +33,10 @@ interface Args { url?: string; profiles: ProfileName[]; seconds: number; out: st
 function parseArgs(): Args {
   const a = process.argv.slice(2);
   const get = (k: string) => { const i = a.indexOf(k); return i >= 0 ? a[i + 1] : undefined; };
-  const profile = get('--profile') ?? 'normal';
+  const raw = get('--profile') ?? resolvePlaytestProfile();
+  const profile = raw === 'ci' ? 'headless' : raw;
   const profiles: ProfileName[] = profile === 'all' ? ['normal', 'cpu4x', 'nogpu'] : [profile as ProfileName];
-  if (!profiles.every((p) => ['normal', 'cpu4x', 'nogpu', 'cpu6x'].includes(p))) throw new Error(`unknown profile "${profile}"`);
+  if (!profiles.every((p) => ['normal', 'headless', 'cpu4x', 'nogpu', 'cpu6x'].includes(p))) throw new Error(`unknown profile "${raw}"`);
   const baseline = a.includes('--baseline');
   return {
     url: get('--url'),
@@ -182,11 +186,8 @@ function inputLoop(page: Page, scheme: Scheme, rng: Rng): { stop: () => Promise<
 
 // ── profiles ─────────────────────────────────────────────────────────────────
 async function launch(profile: ProfileName): Promise<{ browser: Browser; ctx: BrowserContext }> {
-  const antiThrottle = ['--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'];
-  const browser = profile === 'nogpu'
-    ? await chromium.launch({ headless: true, args: ['--disable-gpu', ...antiThrottle] })
-    : await chromium.launch({ headless: false, args: ['--ignore-gpu-blocklist', '--enable-gpu-rasterization', ...antiThrottle] });
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: profile === 'nogpu' ? 1 : 2 });
+  const browser = await launchPlaywrightBrowser(profile);
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: profile === 'nogpu' || profile === 'headless' ? 1 : 2 });
   // tsx/esbuild wraps named functions with __name(); functions passed to page.evaluate need it in the page.
   await ctx.addInitScript({ content: 'window.__name = window.__name || ((f) => f);' });
   return { browser, ctx };
@@ -337,7 +338,7 @@ async function runProfile(url: string, profile: ProfileName, seconds: number, se
       writeFileSync(join(artifacts, `${profile}-a.png`), shotA);
       writeFileSync(join(artifacts, `${profile}-b.png`), shotB);
       const look = async (name: string) => {
-        if (!shots || profile !== 'normal' || (await status()) !== 'playing') return;
+        if (!shots || (profile !== 'normal' && profile !== 'headless') || (await status()) !== 'playing') return;
         mkdirSync(shots, { recursive: true });
         await page.locator('canvas').screenshot({ path: join(shots, name), type: 'jpeg', quality: 85, scale: 'css' }).catch(() => {});
       };
@@ -387,6 +388,10 @@ async function runProfile(url: string, profile: ProfileName, seconds: number, se
     if (profile === 'normal') {
       checks.fps = stats.avgFps >= 58 && stats.over25 <= 2;
       pass = pass && checks.fps;
+    } else if (profile === 'headless') {
+      checks.fps = stats.frames > 0 && stats.avgFps >= 35 && stats.p95Ms <= 45 && stats.over50 <= 5;
+      pass = pass && checks.fps;
+      if (stats.avgFps < 50) warnings.push(`headless avg ${stats.avgFps} fps is under 50 fps`);
     } else if (profile === 'nogpu') {
       checks.canvasRenderer = dbg?.renderer === 'canvas';
       checks.fps = stats.avgFps >= 30 && stats.over50 <= 5;
@@ -434,7 +439,7 @@ async function main() {
     if (!args.baseline && !(args.profiles.length === 1 && args.profiles[0] === 'cpu6x')) {
       // Warm-up: load the game once (all lazy chunks compiled) so the first profile measures the game,
       // not Turbopack compiling — a first-load compile can trigger a full page reload mid-measurement.
-      const b = await chromium.launch({ headless: true });
+      const b = await launchPlaywrightBrowser('headless');
       try {
         const p = await b.newPage();
         await p.addInitScript({ content: 'window.__name = window.__name || ((f) => f);' });

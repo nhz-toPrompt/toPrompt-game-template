@@ -1,31 +1,36 @@
 /**
- * pnpm replay [--url http://localhost:3000] [--levels 1,2] [--attempts N] [--json out.json] [--headed]
+ * pnpm replay [--url http://localhost:3000] [--levels 1,2] [--attempts N] [--json out.json] [--headed] [--profile normal|headless|ci]
  * Replays src/game/data/solutions.ts level by level through __GAME_DEBUG__.replay (dev server only).
  * A level passes when its levelComplete (or the winning gameOver) fires before the time limit.
- * Also replays the gameplay proofs (R15): `demo` must raise its HUD stat to `min`, `lose` must end in a lost game over.
- * Physics-style games may vary between runs: they get 3 attempts by default (others 1).
+ * Also verifies real UI-driven Next level / Play again / Pause→Restart button transitions,
+ * gameplay proofs (R15: non-trivial demo & lose), and story alternates.
  */
 import { existsSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { chromium } from '@playwright/test';
-import type { DemoSpec, LoseSpec, SolutionStep } from '../src/game/core/types';
+import type { AlternateSpec, DemoSpec, LoseSpec, SolutionStep } from '../src/game/core/types';
+import { launchPlaywrightBrowser, resolvePlaytestProfile } from './browser-profile';
 import { startDev, stopDev } from './dev-server';
 
 const ROOT = resolve(__dirname, '..');
 
 interface LevelResult { level: number; completed: boolean; attempts: number; results: Array<{ completed: boolean; ms: number; reason: string }>; debug?: unknown }
 interface ProofResult { completed: boolean; attempts: number; results: Array<{ completed: boolean; ms: number; reason: string; trace?: unknown }>; debug?: unknown; stat?: string; min?: number }
+interface UiTransitionCheck { ok: boolean; reason?: string }
 export interface ReplayReport {
   game: string; passed: boolean; required: boolean; levels: LevelResult[]; errors: string[]; note?: string;
-  /** Written while the replay runs (after every level/proof); removed in the final report. A report that still says
-   *  partial means the replay was killed before it finished. */
   partial?: boolean;
-  /** Endless games: the demo raised its stat (the core mechanic works). */
   demo?: ProofResult;
-  /** The lose script ended in a lost game over (the game can be lost). `null` = the game declared `lose = null`. */
   lose?: ProofResult | null;
+  alternates?: Array<ProofResult & { label: string; expect: string }>;
+  uiTransitions?: {
+    nextLevel?: UiTransitionCheck;
+    playAgain?: UiTransitionCheck;
+    pauseRestart?: UiTransitionCheck;
+  };
 }
+
+const HEALTH_STAT_KEY = /^(lives?|hearts?|shields?|health|hp)$/i;
 
 async function main() {
   const a = process.argv.slice(2);
@@ -39,7 +44,7 @@ async function main() {
     report.note = 'no src/game/data/solutions.ts';
     return finish(report, get('--json'));
   }
-  let mod: { solutions?: unknown; replaySeed?: unknown; demo?: DemoSpec | null; lose?: LoseSpec | null };
+  let mod: { solutions?: unknown; replaySeed?: unknown; demo?: DemoSpec | null; lose?: LoseSpec | null; alternates?: AlternateSpec[] };
   try {
     mod = await import(pathToFileURL(solPath).href);
   } catch (e) {
@@ -51,13 +56,14 @@ async function main() {
   const seed = typeof mod.replaySeed === 'string' ? mod.replaySeed : undefined;
   const levels = get('--levels')?.split(',').map(Number) ?? Object.keys(solutions).map(Number).sort((x, y) => x - y);
   const attempts = Number(get('--attempts') ?? (gameConfig.style === 'physics' ? 3 : 1));
+  const headed = a.includes('--headed');
+  const profile = headed ? 'normal' : resolvePlaytestProfile(get('--profile'));
 
   const dev = get('--url') ? null : await startDev(['/']);
   const url = get('--url') ?? dev!.url;
-  const browser = await chromium.launch({ headless: !a.includes('--headed') });
+  const browser = await launchPlaywrightBrowser(headed ? 'normal' : profile === 'headless' ? 'headless' : 'headless', headed);
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
-    // Message + the top game frames (file:line) so a fixer can find the cause.
     page.on('pageerror', (e) => {
       const all = (e.stack ?? '').split('\n').slice(1).map((l) => l.trim().replace(/\(https?:\/\/[^/]+\/_next\/static\/chunks\//, '(')).filter(Boolean);
       const game = all.filter((l) => /src[_/]game/.test(l) && !/[_/]core[_/]/.test(l)).slice(0, 3);
@@ -72,24 +78,126 @@ async function main() {
     const out = get('--json');
     const writePartial = () => { if (out) writeFileSync(resolve(out), JSON.stringify({ ...report, passed: false, partial: true }, null, 2) + '\n'); };
     writePartial();
-    // Every replay call gets a Node-side limit: a page frozen by an infinite loop cannot run the in-page watchdog.
+
     let pageDead = false;
     type Run = { completed: boolean; ms: number; reason: string; trace?: unknown };
     const runReplay = async (level: number, steps: SolutionStep[], opts: Record<string, unknown>, gameLimitMs: number): Promise<Run> => {
       if (pageDead) return { completed: false, ms: 0, reason: 'not run: the page stopped responding earlier' };
-      const limitMs = gameLimitMs * 4 + 60_000; // the in-page watchdog normally ends a stuck replay long before this
+      const limitMs = gameLimitMs * 4 + 60_000;
       let timer: NodeJS.Timeout | undefined;
       const timeout = new Promise<Run>((res) => { timer = setTimeout(() => { pageDead = true; res({ completed: false, ms: 0, reason: `the page stopped responding for ${Math.round(limitMs / 1000)} s (an infinite loop in the game?)` }); }, limitMs); });
       const call = page.evaluate(({ level, steps, opts }) => window.__GAME_DEBUG__!.replay!(level, steps, opts as never), { level, steps, opts })
         .catch((e: Error) => ({ completed: false, ms: 0, reason: `replay call failed: ${e.message.split('\n')[0]}` }));
       try { return await Promise.race([call, timeout]); } finally { clearTimeout(timer); }
     };
-    const lastAtOf = (steps: SolutionStep[]) => steps.reduce((m, st) => Math.max(m, st.at), 0);
+    const lastAtOf = (steps: SolutionStep[]) => steps.reduce((m, st) => Math.max(m, 'steer' in st ? st.at + (st.steer.timeoutMs ?? 45_000) : st.at), 0);
     const debugState = () => (pageDead ? Promise.resolve(null) : Promise.race([
-      page.evaluate(() => ({ status: window.__GAME_DEBUG__?.status, scenes: window.__GAME_DEBUG__?.inspect?.(), lastError: window.__GAME_DEBUG__?.lastError })).catch(() => null),
+      page.evaluate(() => ({ status: window.__GAME_DEBUG__?.status, stats: window.__GAME_DEBUG__?.stats, scenes: window.__GAME_DEBUG__?.inspect?.(), lastError: window.__GAME_DEBUG__?.lastError })).catch(() => null),
       new Promise<null>((res) => setTimeout(() => res(null), 5000)),
     ]));
     if (!hasReplay) throw new Error('__GAME_DEBUG__.replay is missing (production build?)');
+
+    const uiTransitions: NonNullable<ReplayReport['uiTransitions']> = {};
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const readSnapshot = () => page.evaluate(() => ({
+      status: window.__GAME_DEBUG__?.status,
+      stats: { ...(window.__GAME_DEBUG__?.stats ?? {}) },
+      scenes: window.__GAME_DEBUG__?.inspect?.() ?? [],
+      canvases: window.__GAME_DEBUG__?.canvases?.() ?? 0,
+    }));
+
+    const verifyNextLevelUi = async () => {
+      if (pageDead || uiTransitions.nextLevel) return;
+      const errBefore = report.errors.length;
+      try {
+        await page.waitForFunction(() => window.__GAME_DEBUG__?.status === 'levelcomplete', null, { timeout: 4000 });
+        const btn = page.getByTestId('next-level').or(page.getByRole('button', { name: /next level/i })).first();
+        await btn.waitFor({ state: 'visible', timeout: 3000 });
+        await btn.click();
+        await page.waitForFunction(() => window.__GAME_DEBUG__?.status === 'playing', null, { timeout: 5000 });
+        await sleep(350);
+        const snap = await readSnapshot();
+        const active = snap.scenes.filter((s) => s.status === 5 && s.objects > 0 && !s.ended);
+        const rightLevel = active.some((s) => s.level == null || s.level === 2);
+        if (!active.length || !rightLevel || snap.canvases !== 1 || report.errors.length > errBefore) {
+          uiTransitions.nextLevel = {
+            ok: false,
+            reason: `after clicking Next level: status=${snap.status}, scenes=${JSON.stringify(snap.scenes)}, errors=${report.errors.length - errBefore}`,
+          };
+        } else {
+          uiTransitions.nextLevel = { ok: true };
+        }
+      } catch (e) {
+        uiTransitions.nextLevel = { ok: false, reason: `Next level button transition failed: ${(e as Error).message.split('\n')[0]}` };
+      }
+      console.log(`${uiTransitions.nextLevel.ok ? '✓' : '✗'} ui: Next level → level 2${uiTransitions.nextLevel.ok ? '' : ` (${uiTransitions.nextLevel.reason})`}`);
+    };
+
+    const verifyPlayAgainUi = async () => {
+      if (pageDead || uiTransitions.playAgain) return;
+      const statusNow = await page.evaluate(() => window.__GAME_DEBUG__?.status).catch(() => null);
+      if (statusNow !== 'gameover') return;
+      const errBefore = report.errors.length;
+      try {
+        const before = await readSnapshot();
+        const btn = page.getByTestId('play-again').or(page.getByRole('button', { name: /play again/i })).first();
+        await btn.waitFor({ state: 'visible', timeout: 3000 });
+        await btn.click();
+        await page.waitForFunction(() => window.__GAME_DEBUG__?.status === 'playing', null, { timeout: 5000 });
+        await sleep(350);
+        const after = await readSnapshot();
+        const active = after.scenes.filter((s) => s.status === 5 && s.objects > 0 && !s.ended);
+        const levelReset = active.some((s) => s.level == null || s.level === 1);
+        const beforeScore = Number(before.stats.score);
+        const afterScore = Number(after.stats.score);
+        const scoreResetOk = !('score' in before.stats) || !Number.isFinite(beforeScore) || beforeScore <= 20 || (Number.isFinite(afterScore) && afterScore < beforeScore);
+        const livesOk = Object.entries(after.stats).every(([k, v]) => !HEALTH_STAT_KEY.test(k) || Number(v) > 0);
+        if (!active.length || !levelReset || !scoreResetOk || !livesOk || after.canvases !== 1 || report.errors.length > errBefore) {
+          uiTransitions.playAgain = {
+            ok: false,
+            reason: `after clicking Play again: levelReset=${levelReset}, score=${before.stats.score}→${after.stats.score}, livesOk=${livesOk}, scenes=${JSON.stringify(after.scenes)}, errors=${report.errors.length - errBefore}`,
+          };
+        } else {
+          uiTransitions.playAgain = { ok: true };
+        }
+      } catch (e) {
+        uiTransitions.playAgain = { ok: false, reason: `Play again button transition failed: ${(e as Error).message.split('\n')[0]}` };
+      }
+      console.log(`${uiTransitions.playAgain.ok ? '✓' : '✗'} ui: Play again → reset${uiTransitions.playAgain.ok ? '' : ` (${uiTransitions.playAgain.reason})`}`);
+    };
+
+    const verifyPauseRestartUi = async () => {
+      if (pageDead || uiTransitions.pauseRestart) return;
+      const statusNow = await page.evaluate(() => window.__GAME_DEBUG__?.status).catch(() => null);
+      if (statusNow !== 'playing') return;
+      const errBefore = report.errors.length;
+      try {
+        const pauseBtn = page.getByRole('button', { name: 'Pause' });
+        if (await pauseBtn.isVisible().catch(() => false)) await pauseBtn.click();
+        else await page.keyboard.press('KeyP');
+        await page.waitForFunction(() => window.__GAME_DEBUG__?.status === 'paused', null, { timeout: 3000 });
+        const restartBtn = page.getByTestId('restart').or(page.getByRole('button', { name: /^restart$/i })).first();
+        await restartBtn.waitFor({ state: 'visible', timeout: 3000 });
+        await restartBtn.click();
+        await page.waitForFunction(() => window.__GAME_DEBUG__?.status === 'playing', null, { timeout: 5000 });
+        await sleep(350);
+        const after = await readSnapshot();
+        const active = after.scenes.filter((s) => s.status === 5 && s.objects > 0 && !s.ended);
+        const levelReset = active.some((s) => s.level == null || s.level === 1);
+        const livesOk = Object.entries(after.stats).every(([k, v]) => !HEALTH_STAT_KEY.test(k) || Number(v) > 0);
+        if (!active.length || !levelReset || !livesOk || after.canvases !== 1 || report.errors.length > errBefore) {
+          uiTransitions.pauseRestart = {
+            ok: false,
+            reason: `after clicking Pause→Restart: levelReset=${levelReset}, livesOk=${livesOk}, scenes=${JSON.stringify(after.scenes)}, errors=${report.errors.length - errBefore}`,
+          };
+        } else {
+          uiTransitions.pauseRestart = { ok: true };
+        }
+      } catch (e) {
+        uiTransitions.pauseRestart = { ok: false, reason: `Pause→Restart transition failed: ${(e as Error).message.split('\n')[0]}` };
+      }
+      console.log(`${uiTransitions.pauseRestart.ok ? '✓' : '✗'} ui: Pause → Restart${uiTransitions.pauseRestart.ok ? '' : ` (${uiTransitions.pauseRestart.reason})`}`);
+    };
 
     for (const level of levels) {
       const steps = solutions[level];
@@ -108,8 +216,18 @@ async function main() {
       report.levels.push(lr);
       writePartial();
       console.log(`${lr.completed ? '✓' : '✗'} level ${level}: ${lr.results.map((r) => `${r.reason} @${r.ms}ms`).join(' | ')}`);
+
+      // Real UI transition checks: click Next level after L1, Play again + Restart after final level gameover.
+      if (lr.completed && level === 1 && gameConfig.levels > 1 && levels.includes(2)) {
+        await verifyNextLevelUi();
+      }
+      if (lr.completed && level === levels[levels.length - 1]) {
+        await page.waitForFunction(() => window.__GAME_DEBUG__?.status === 'gameover', null, { timeout: 2500 }).catch(() => {});
+        await verifyPlayAgainUi();
+        await verifyPauseRestartUi();
+      }
     }
-    // R15 gameplay proofs: same input path, same seed, level 1.
+
     const proof = async (label: string, steps: SolutionStep[], opts: Record<string, unknown>, gameLimitMs: number, extra: Partial<ProofResult> = {}): Promise<ProofResult> => {
       const pr: ProofResult = { completed: false, attempts: 0, results: [], ...extra };
       for (let i = 0; i < attempts && !pr.completed; i++) {
@@ -124,7 +242,15 @@ async function main() {
     };
     if (mod.demo) {
       const d = mod.demo;
-      report.demo = await proof(`demo (${d.stat} ≥ ${d.min})`, d.steps, { until: { stat: d.stat, min: d.min } }, lastAtOf(d.steps) + 15_000, { stat: d.stat, min: d.min });
+      const minActiveMs = 4500;
+      const demoLimit = Math.max(lastAtOf(d.steps), minActiveMs) + 15_000;
+      report.demo = await proof(
+        `demo (${d.stat} ≥ ${d.min})`,
+        d.steps,
+        { until: { stat: d.stat, min: d.min }, minActiveMs, requireAllSteps: true },
+        demoLimit,
+        { stat: d.stat, min: d.min },
+      );
       writePartial();
     }
     if (mod.lose === null) report.lose = null;
@@ -132,13 +258,40 @@ async function main() {
       const l = mod.lose;
       const loseLimit = lastAtOf(l.steps) + Math.min(90_000, l.withinMs ?? 45_000);
       report.lose = await proof('lose (ends in a lost game over)', l.steps, { until: 'lose', timeoutMs: loseLimit }, loseLimit);
+      if (report.lose.completed) {
+        await page.waitForFunction(() => window.__GAME_DEBUG__?.status === 'gameover', null, { timeout: 2500 }).catch(() => {});
+        await verifyPlayAgainUi();
+        await verifyPauseRestartUi();
+      }
     }
-    report.passed = report.levels.every((l) => l.completed) && (report.demo?.completed ?? true) && (report.lose ? report.lose.completed : true) && report.errors.length === 0;
+    if (Array.isArray(mod.alternates) && mod.alternates.length > 0) {
+      report.alternates = [];
+      for (let i = 0; i < mod.alternates.length; i++) {
+        const alt = mod.alternates[i];
+        const expect = alt.expect ?? 'any';
+        const until = expect === 'lost' ? 'lose' : expect === 'won' ? 'level' : 'any';
+        const label = alt.label || `alternate ${i + 1}`;
+        const pr = await proof(`alternate (${label}, expect=${expect})`, alt.steps, { until }, lastAtOf(alt.steps) + 15_000);
+        report.alternates.push({ ...pr, label, expect });
+      }
+    }
+
+    if (Object.keys(uiTransitions).length) report.uiTransitions = uiTransitions;
+    const uiOk = (!uiTransitions.nextLevel || uiTransitions.nextLevel.ok)
+      && (!uiTransitions.playAgain || uiTransitions.playAgain.ok)
+      && (!uiTransitions.pauseRestart || uiTransitions.pauseRestart.ok);
+
+    report.passed = report.levels.every((l) => l.completed)
+      && (report.demo?.completed ?? true)
+      && (report.lose ? report.lose.completed : true)
+      && (report.alternates ? report.alternates.every((x) => x.completed) : true)
+      && uiOk
+      && report.errors.length === 0;
   } catch (e) {
     report.passed = false;
     report.errors.push(`replay: ${(e as Error).message.split('\n')[0]}`);
   } finally {
-    await Promise.race([browser.close(), new Promise((res) => setTimeout(res, 10_000))]); // a frozen page must not block closing
+    await Promise.race([browser.close(), new Promise((res) => setTimeout(res, 10_000))]);
     if (dev) stopDev(dev.proc);
   }
   finish(report, get('--json'));

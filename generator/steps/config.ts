@@ -6,8 +6,8 @@
  */
 import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
-import { chromium } from '@playwright/test';
 import type { RunContext } from '../context';
+import { launchPlaywrightBrowser } from '../../scripts/browser-profile';
 import { exec, startDevServer } from '../proc';
 import type { GamePlan } from '../schemas';
 import { EDITABLE_DIRS } from '../workspace';
@@ -82,7 +82,7 @@ export async function step(input: { plan: GamePlan }, ctx: RunContext): Promise<
     ctx.emit('stage', { name: 'start screen' });
     ctx.checkCancelled();
     const dev = await startDevServer(ctx.appDir, ctx.options.signal);
-    const browser = await chromium.launch();
+    const browser = await launchPlaywrightBrowser('headless');
     try {
       const page = await browser.newPage({ viewport: input.plan.config.orientation === 'portrait' ? { width: 720, height: 1280 } : { width: 1280, height: 720 } });
       await page.addInitScript({ content: 'window.__name = window.__name || ((f) => f);' });

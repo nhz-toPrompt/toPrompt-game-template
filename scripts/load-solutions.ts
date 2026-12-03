@@ -20,7 +20,16 @@ function stepProblem(s: unknown): string | null {
     return p && num(p.x) && num(p.y) && KINDS.has(p.kind as string) ? null : '`{ at, pointer: { x, y, kind } }` needs numbers x, y and kind down/move/up';
   }
   if ('choice' in o) return typeof o.choice === 'string' ? null : '`{ at, choice }` needs a string choice';
-  return 'is not an action, pointer or choice step';
+  if ('steer' in o) {
+    const st = o.steer as Record<string, unknown> | null;
+    if (!st || typeof st !== 'object') return '`{ at, steer }` needs a steer config object';
+    if (st.mode !== 'win' && st.mode !== 'lose') return '`steer.mode` must be "win" or "lose"';
+    if (!Array.isArray(st.grid) || !st.grid.length || !st.grid.every((r) => typeof r === 'string')) return '`steer.grid` must be a non-empty string[]';
+    if (!num(st.tileSize) || (st.tileSize as number) <= 0) return '`steer.tileSize` must be positive';
+    if (!num(st.speed) || (st.speed as number) <= 0) return '`steer.speed` must be positive';
+    return null;
+  }
+  return 'is not an action, pointer, choice or steer step';
 }
 
 /** Problems of one step list (shape, released presses); `label` prefixes the messages. */
@@ -47,12 +56,13 @@ interface Out {
   demo: { present: boolean; stat?: string; min?: number };
   /** present: exported; isNull: `lose = null` (declared not losable). */
   lose: { present: boolean; isNull: boolean };
+  alternatesCount: number;
 }
 
 async function main() {
   const [file, levelsArg] = process.argv.slice(2);
   const levels = Number(levelsArg); // levels that must have a solution (0 for single-level games)
-  const out: Out = { ok: false, problems: [], counts: {}, hasLevel1: false, demo: { present: false }, lose: { present: false, isNull: false } };
+  const out: Out = { ok: false, problems: [], counts: {}, hasLevel1: false, demo: { present: false }, lose: { present: false, isNull: false }, alternatesCount: 0 };
   let mod: Record<string, unknown>;
   try {
     mod = await import(pathToFileURL(file).href);
@@ -78,8 +88,22 @@ async function main() {
     const d = mod.demo as Record<string, unknown>;
     out.demo = { present: true, stat: typeof d.stat === 'string' ? d.stat : undefined, min: typeof d.min === 'number' ? d.min : undefined };
     if (typeof d.stat !== 'string' || !d.stat) out.problems.push('demo.stat must be the key of a numeric HUD stat (usually "score")');
-    if (typeof d.min !== 'number' || !Number.isFinite(d.min) || d.min < 1) out.problems.push('demo.min must be a number ≥ 1 (the stat value the demo must reach)');
-    out.problems.push(...listProblems('demo', d.steps, false));
+    if (typeof d.min !== 'number' || !Number.isFinite(d.min) || d.min < 2) {
+      out.problems.push('demo.min must be a number ≥ 2 (demo.min <= 1 is trivial and disallowed; target a score reached through active gameplay past the opening runway)');
+    }
+    const demoProblems = listProblems('demo', d.steps, false);
+    out.problems.push(...demoProblems);
+    if (!demoProblems.length && Array.isArray(d.steps)) {
+      const hasSteer = d.steps.some((st) => st && typeof st === 'object' && 'steer' in st);
+      const meaningfulInputs = d.steps.filter((st) => {
+        if (!st || typeof st !== 'object') return false;
+        const rec = st as Record<string, unknown>;
+        return ('action' in rec && rec.action !== 'pause') || 'pointer' in rec || 'choice' in rec;
+      }).length;
+      const lastAt = d.steps.reduce((m: number, st: Record<string, unknown>) => Math.max(m, Number(st?.at ?? 0)), 0);
+      if (!hasSteer && meaningfulInputs < 2) out.problems.push('demo: must exercise core gameplay inputs (at least 2 movement/action/pointer events, not passive zero-input survival)');
+      if (!hasSteer && lastAt < 4000) out.problems.push(`demo: steps end at ${lastAt} ms — endless demo must actively play past the opening runway (last step at ≥ 4000 ms, and playtest enforces ≥ 4500 ms survival)`);
+    }
   }
   if ('lose' in mod) {
     out.lose = { present: true, isNull: mod.lose === null };
@@ -87,6 +111,19 @@ async function main() {
       const l = mod.lose as Record<string, unknown>;
       out.problems.push(...listProblems('lose', l?.steps, true));
       if (l?.withinMs !== undefined && (typeof l.withinMs !== 'number' || l.withinMs < 1000 || l.withinMs > 90_000)) out.problems.push('lose.withinMs must be between 1000 and 90000 ms');
+    }
+  }
+  if (mod.alternates !== undefined) {
+    if (!Array.isArray(mod.alternates)) out.problems.push('alternates must be an array of AlternateSpec');
+    else {
+      out.alternatesCount = mod.alternates.length;
+      mod.alternates.forEach((alt, idx) => {
+        const a = alt as Record<string, unknown> | null;
+        if (!a || typeof a !== 'object') { out.problems.push(`alternates[${idx}] must be an object`); return; }
+        const label = typeof a.label === 'string' && a.label ? a.label : `alternate ${idx + 1}`;
+        out.problems.push(...listProblems(label, a.steps, false));
+        if (a.expect !== undefined && a.expect !== 'won' && a.expect !== 'lost' && a.expect !== 'any') out.problems.push(`${label}: expect must be 'won', 'lost', or 'any'`);
+      });
     }
   }
   if (mod.replaySeed !== undefined && typeof mod.replaySeed !== 'string') out.problems.push('replaySeed must be a string');
