@@ -8,6 +8,9 @@ export const HEADLESS_SWIFTSHADER_ARGS = [
   '--use-angle=swiftshader',
   '--enable-webgl',
   '--enable-unsafe-swiftshader',
+  // detectRenderer() selects Phaser.CANVAS when WebGL is SwiftShader; keep 2D canvas on CPU so Chromium
+  // doesn't bounce every 1280×720 Canvas2D frame through SwiftShader software GL at ~30 fps.
+  '--disable-accelerated-2d-canvas',
   '--ignore-gpu-blocklist',
   '--disable-dev-shm-usage',
   '--no-sandbox',

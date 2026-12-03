@@ -304,6 +304,7 @@ test('Priority 5 & 6: headless profile args, partial stream token credit on abor
   assert.equal(resolvePlaytestProfile('headless'), 'headless');
   assert.equal(resolvePlaytestProfile('normal'), 'normal');
   assert.ok(HEADLESS_SWIFTSHADER_ARGS.includes('--use-angle=swiftshader'));
+  assert.ok(HEADLESS_SWIFTSHADER_ARGS.includes('--disable-accelerated-2d-canvas'));
   assert.ok(HEADLESS_SWIFTSHADER_ARGS.includes('--no-sandbox'));
   assert.ok(HEADLESS_SWIFTSHADER_ARGS.includes('--disable-dev-shm-usage'));
 
