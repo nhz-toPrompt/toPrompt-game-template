@@ -22,6 +22,7 @@
  *  R15 gameplay proofs in data/solutions.ts: an endless game (one level, no solutions[1]) exports `demo`
  *      (steps that raise a numeric HUD stat) and `lose`; a game whose HUD shows lives exports a non-null `lose`
  *      (steps that end in a lost game over). The playtest replays both.
+ *  R17 every texture key referenced in scenes/entities is created in art/ or Boot (no __MISSING sprites).
  *  R13 no size/position APIs that return canvas px at renderScale 2 (measured with /dev-harness/camera):
  *      camera x/y/width/height/centerX/centerY, scale.width/height/gameSize/baseSize/displayScale,
  *      game.config.width/height, game.canvas.width/height, sys.canvas.*, renderer.width/height
@@ -31,6 +32,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import ts from 'typescript';
+import { checkTextureKeys } from './check-textures';
 import { LOCK_FILE, ROOT, lockedFiles, sha256, type FoundationLock } from './foundation';
 
 type Level = 'error' | 'warn';
@@ -288,7 +290,7 @@ async function checkRoot(root: string) {
 
   // R9: config validation (import it)
   const cfgFile = join(root, 'game.config.ts');
-  type Cfg = { startScene: string; hud: Array<{ key: string; label?: string; format?: string }>; levels: number };
+  type Cfg = { style?: string; startScene: string; hud: Array<{ key: string; label?: string; format?: string }>; levels: number };
   let cfg = null as Cfg | null;
   if (!existsSync(cfgFile)) err('R9', cfgFile, 1, 'game.config.ts is missing');
   else {
@@ -339,16 +341,21 @@ async function checkRoot(root: string) {
         if (r.error || r.signal) err('R14', solFile, 1, `importing data/solutions.ts did not finish within 60 s (a search that never ends? use solveBfs from core/solver, which has a state limit)`);
         else if (!line) err('R14', solFile, 1, `importing data/solutions.ts failed: ${(r.stderr || r.stdout || '').trim().split('\n').slice(-3).join(' ').slice(0, 400)}`);
         else {
-          const res = JSON.parse(line) as { error?: string; problems: string[]; hasLevel1: boolean; demo: { present: boolean; stat?: string }; lose: { present: boolean; isNull: boolean } };
+          const res = JSON.parse(line) as { error?: string; problems: string[]; hasLevel1: boolean; demo: { present: boolean; stat?: string }; lose: { present: boolean; isNull: boolean }; alternatesCount: number };
           if (res.error) err('R14', solFile, 1, res.error);
           else {
-            for (const pr of res.problems) err(/^(demo|lose)\b/.test(pr) ? 'R15' : 'R14', solFile, 1, pr);
+            for (const pr of res.problems) err(/^(demo|lose|alternate)\b/i.test(pr) ? 'R15' : 'R14', solFile, 1, pr);
             const endless = !multi && !res.hasLevel1;
             if (endless && !res.demo.present) err('R15', solFile, 1, 'endless game (one level, no solutions[1]): export const demo: DemoSpec = { steps, stat, min } — steps that raise a numeric HUD stat (usually score) to at least min through real input, proving the core mechanic works');
             if (res.demo.present && res.demo.stat && !hudKeys.includes(res.demo.stat)) err('R15', solFile, 1, `demo.stat "${res.demo.stat}" is not a HUD key (have: ${hudKeys.join(', ')})`);
             if (res.demo.present && hudKeys.includes('score') && res.demo.stat !== 'score') err('R15', solFile, 1, `demo.stat must be "score" (the HUD has a score; a stat that rises by itself would prove nothing)`);
             if ((endless || livesHud) && !res.lose.present) err('R15', solFile, 1, `${livesHud ? 'the HUD shows lives' : 'endless game'}: export const lose: LoseSpec = { steps } — steps (idling is fine: steps: []) after which the game ends in a LOST game over, proving it can be lost`);
             if (livesHud && res.lose.isNull) err('R15', solFile, 1, 'the HUD shows lives, so the game must be losable: `lose` cannot be null');
+            // Story games with losing outcomes in scene code must also verify a non-winning branch (alternates or lose).
+            const hasLostBranch = sceneText.some(({ t }) => /won\s*:\s*false|won\s*:\s*[^,\n}]+[<>=!]=|\bend\s*===?\s*['"]lost['"]/.test(t));
+            if (isActive && cfg.style === 'story' && hasLostBranch && res.alternatesCount === 0 && (!res.lose.present || res.lose.isNull)) {
+              err('R15', solFile, 1, 'story game defines multiple/losing endings: export `alternates` (AlternateSpec[]) or `lose` in data/solutions.ts so non-winning outcomes are also verified');
+            }
           }
         }
       }
@@ -412,6 +419,96 @@ async function checkRoot(root: string) {
         if (/^@\/lib\/(db|auth)/.test(imp.spec)) err('R3', file, imp.line, `must not import ${imp.spec}`);
       }
     }
+  }
+
+  // R15 anti-gaming: never award positive score (or call a score-awarding kill helper) inside a player hurt/contact-damage branch.
+  const visitShallow = (rootNode: ts.Node, fn: (n: ts.Node) => void) => {
+    const walkNode = (n: ts.Node) => {
+      if (n !== rootNode && (ts.isFunctionExpression(n) || ts.isArrowFunction(n) || ts.isFunctionDeclaration(n) || ts.isMethodDeclaration(n))) return;
+      fn(n);
+      ts.forEachChild(n, walkNode);
+    };
+    walkNode(rootNode);
+  };
+  for (const file of files.filter((f) => /\/scenes\//.test(f))) {
+    const sf = parse(file);
+    const scoreMethods = new Set<string>();
+    const hasScoreGain = (node: ts.Node): boolean => {
+      let found = false;
+      visitShallow(node, (n) => {
+        if (found) return;
+        if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken && /\bscore$/i.test(n.left.getText(sf))) {
+          found = true;
+        }
+        if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken && /\bscore$/i.test(n.left.getText(sf)) && /\+/.test(n.right.getText(sf))) {
+          found = true;
+        }
+        if (ts.isPostfixUnaryExpression(n) && n.operator === ts.SyntaxKind.PlusPlusToken && /\bscore$/i.test(n.operand.getText(sf))) found = true;
+        if (ts.isCallExpression(n)) {
+          const fn = n.expression.getText(sf);
+          if (/\.stat$/.test(fn) && n.arguments[0] && ts.isStringLiteral(n.arguments[0]) && n.arguments[0].text === 'score') {
+            const arg1 = n.arguments[1]?.getText(sf) ?? '';
+            if (/\+/.test(arg1) || (/^\d+$/.test(arg1) && Number(arg1) > 0)) found = true;
+          }
+          if (/\baddScore\b/i.test(fn)) found = true;
+        }
+      });
+      return found;
+    };
+    visit(sf, (n) => {
+      if (ts.isMethodDeclaration(n) && ts.isIdentifier(n.name) && n.body && hasScoreGain(n.body)) {
+        scoreMethods.add(n.name.text);
+      }
+    });
+    const isHurtMethodName = (name: string) => /^(on.*(hit|damage|hurt|contact).*player|.*player.*(hit|damage|hurt|contact)|damagePlayer|applyPlayerHit|hurtPlayer)$/i.test(name);
+    const stmtHasPlayerDamage = (st: ts.Statement): boolean => {
+      let hit = false;
+      visitShallow(st, (n) => {
+        if (hit) return;
+        if (ts.isCallExpression(n)) {
+          const fn = n.expression.getText(sf);
+          if (/\b(player\.(takeDamage|hurt)|damage|takeDamage|applyPlayerHit)\b/.test(fn)) hit = true;
+        }
+        if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.MinusEqualsToken && /\b(hearts?|lives?|hp|health)\b/i.test(n.left.getText(sf))) hit = true;
+        if ((ts.isPostfixUnaryExpression(n) || ts.isPrefixUnaryExpression(n)) && n.operator === ts.SyntaxKind.MinusMinusToken && /\b(hearts?|lives?|hp|health)\b/i.test(n.operand.getText(sf))) hit = true;
+      });
+      return hit;
+    };
+    const checkBlock = (stmts: readonly ts.Statement[], inHurtMethod: boolean) => {
+      let sawDamage = inHurtMethod;
+      for (const st of stmts) {
+        if (stmtHasPlayerDamage(st)) sawDamage = true;
+        if (!sawDamage) continue;
+        // Look for direct score gain or calling a score-awarding helper (e.g. killDrone) in the hurt flow.
+        let gamed: string | null = null;
+        if (hasScoreGain(st)) gamed = 'awards score inside a player hurt/contact-damage handler';
+        else {
+          visitShallow(st, (n) => {
+            if (gamed || !ts.isCallExpression(n)) return;
+            if (ts.isPropertyAccessExpression(n.expression) && n.expression.expression.kind === ts.SyntaxKind.ThisKeyword) {
+              const name = n.expression.name.text;
+              if (scoreMethods.has(name) && !/^(stat|applyPlayerHit|endGame|finish|gameOver)/i.test(name)) {
+                gamed = `calls score-awarding ${name}() inside a player hurt/contact-damage handler`;
+              }
+            }
+          });
+        }
+        if (gamed) err('R15', file, lineOf(sf, st.getStart()), `${gamed} (anti-gaming rule: taking damage must never grant points)`);
+      }
+    };
+    visit(sf, (n) => {
+      if (ts.isMethodDeclaration(n) && n.body) {
+        const name = ts.isIdentifier(n.name) ? n.name.text : '';
+        checkBlock(n.body.statements, isHurtMethodName(name));
+      } else if (ts.isBlock(n) && !(ts.isMethodDeclaration(n.parent))) {
+        checkBlock(n.statements, false);
+      }
+    });
+  }
+
+  // R17: texture keys created in art/ match scenes/entities
+  for (const ti of checkTextureKeys(root, parse)) {
+    err('R17', ti.file, ti.line, ti.msg);
   }
 }
 

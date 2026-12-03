@@ -9,6 +9,7 @@ import { isContinuousTopDownPlan } from '../level-geometry';
 import { callStructured } from '../llm';
 import { loadPrompt, rulesDoc } from '../prompt-loader';
 import { GamePlan, type TriageResult } from '../schemas';
+import { validatePlanSokobanBoards } from '../sokoban-solver';
 import { isEditableGamePath } from '../workspace';
 
 /**
@@ -110,7 +111,7 @@ export function validatePlan(g: GamePlan, t: TriageResult, prompt = ''): string 
       if (!l.tileSize) errs.push(`level ${l.n}: set tileSize (logical px) to match TUNING.world.tileSize`);
       // Walkability: every N/P/G/E/X/C/T must be path-connected from S (no walled-in rooms).
       // Rejecting unsolvable plan grids here avoids an R16 deadlock (code must match a plan nobody can beat).
-      const markers = gridMarkers(l.grid, 'SNPACGEXTH');
+      const markers = gridMarkers(l.grid, 'SNPACGEXTHQ');
       const starts = markers['S'] ?? [];
       if (starts.length === 1) {
         for (const ch of ['N', 'P', 'G', 'E', 'X', 'C', 'T']) {
@@ -122,29 +123,30 @@ export function validatePlan(g: GamePlan, t: TriageResult, prompt = ''): string 
         }
       }
     }
-    // Crate-on-target grid puzzles (Sokoban/ice-push): every level must have targets matching its crates.
+    // Crate-on-target grid puzzles (Sokoban/ice-push): verify counts AND plan-time BFS solvability!
     const isCrateTargetPuzzle = c.style === 'grid' && (
-      g.design.content.levels.some((l) => l.grid && /[Cc]/.test(l.grid.join('')) && /[Tt]/.test(l.grid.join('')))
-      || (/\b(crate|box|block)s?\b/i.test(g.design.coreLoop) && /\btargets?\b/i.test(g.design.coreLoop))
+      g.design.content.levels.some((l) => l.grid && /[Cc$*&]/.test(l.grid.join('')) && /[TtJ*&]/.test(l.grid.join('')))
+      || (/\b(crate|box|block|sokoban)s?\b/i.test(g.design.coreLoop) && /\btargets?\b/i.test(g.design.coreLoop))
     );
     if (isCrateTargetPuzzle) {
       for (const l of g.design.content.levels) {
         if (!l.grid?.length) continue;
-        const m = gridMarkers(l.grid, 'CcTt');
-        const crates = (m['C']?.length ?? 0) + (m['c']?.length ?? 0);
-        const targets = (m['T']?.length ?? 0) + (m['t']?.length ?? 0);
+        const m = gridMarkers(l.grid, 'Cc$*&TtJ');
+        const crates = (m['C']?.length ?? 0) + (m['c']?.length ?? 0) + (m['$']?.length ?? 0) + (m['*']?.length ?? 0) + (m['&']?.length ?? 0);
+        const targets = (m['T']?.length ?? 0) + (m['t']?.length ?? 0) + (m['J']?.length ?? 0) + (m['*']?.length ?? 0) + (m['&']?.length ?? 0);
         if (crates < 1) errs.push(`level ${l.n}: crate-target grid has no 'C' crate`);
         if (targets < 1) errs.push(`level ${l.n}: crate-target grid has no 'T' target — add ${Math.max(1, crates)} 'T' target(s)`);
         else if (targets < crates) errs.push(`level ${l.n}: grid has ${crates} crate(s) ('C') but only ${targets} target(s) ('T') — need at least as many 'T' targets as 'C' crates`);
       }
+      errs.push(...validatePlanSokobanBoards(g));
     }
-    // Continuous top-down games with lives HUD need at least one hazard ('A'/'E'/'H') on level 1's grid
+    // Continuous top-down games with lives HUD need at least one hazard ('A'/'E'/'H'/'Q') on level 1's grid
     // so grid is the SSOT and deterministic lose proof (solveTopDownLose) can reach a threat.
     const hasLives = c.hud.some((h) => h.format === 'hearts' || /\b(lives?|hearts?|shields?|health|hp)\b/i.test(h.key + ' ' + h.label));
     const l1 = g.design.content.levels[0];
     if (hasLives && isContinuousTopDownPlan(g) && l1?.grid?.length) {
-      const m1 = gridMarkers(l1.grid, 'SAEH');
-      const hazards = (m1['A']?.length ?? 0) + (m1['E']?.length ?? 0) + (m1['H']?.length ?? 0);
+      const m1 = gridMarkers(l1.grid, 'SAEHQ');
+      const hazards = (m1['A']?.length ?? 0) + (m1['E']?.length ?? 0) + (m1['H']?.length ?? 0) + (m1['Q']?.length ?? 0);
       if (hazards < 1) {
         errs.push(`level ${l1.n}: continuous top-down game with lives/hearts HUD must place at least one enemy/hazard marker ('A') directly in plan.grid (not only a side array) so deterministic lose proof can reach it`);
       }
