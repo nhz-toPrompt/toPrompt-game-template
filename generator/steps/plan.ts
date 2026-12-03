@@ -12,13 +12,27 @@ import { GamePlan, type TriageResult } from '../schemas';
 import { validatePlanSokobanBoards } from '../sokoban-solver';
 import { isEditableGamePath } from '../workspace';
 
+/** Compute the most common row length (tie-break: longer width) so one outlier row never stretches the whole map. */
+function modeGridWidth(grid: string[]): number {
+  const counts = new Map<number, number>();
+  for (const r of grid) counts.set(r.length, (counts.get(r.length) ?? 0) + 1);
+  let bestLen = grid[0]?.length ?? 0;
+  let bestCount = -1;
+  for (const [len, count] of counts) {
+    if (count > bestCount || (count === bestCount && len > bestLen)) {
+      bestLen = len;
+      bestCount = count;
+    }
+  }
+  return bestLen;
+}
+
 /**
- * Pad shorter grid rows so LLM ascii art with uneven widths still validates.
- * Prefer '.' (floor) so padding does not accidentally seal a corridor; if the short
- * row already ends with '#', keep padding as walls (outer border).
+ * Pad shorter grid rows up to the majority row width so minor right-border truncation still validates.
+ * Never stretches all rows to match one accidentally wider row (e.g. a stray space inside a row).
  */
 function normalizeGridRows(grid: string[]): string[] {
-  const cols = Math.max(...grid.map((r) => r.length));
+  const cols = modeGridWidth(grid);
   return grid.map((r) => {
     if (r.length >= cols) return r;
     const pad = cols - r.length;
@@ -101,11 +115,19 @@ export function validatePlan(g: GamePlan, t: TriageResult, prompt = ''): string 
         errs.push(`level ${l.n}: tile-grid games must include design.content.levels[].grid (equal-length row strings with S and objectives) — prose layout alone is not enough`);
         continue;
       }
-      // Normalize ragged ascii rows (pad with walls) rather than failing the whole plan on a common slip.
+      // Normalize short trailing rows (up to majority width), but leave wider outlier rows un-stretched so typos surface.
       if (l.grid.some((r) => r.length !== l.grid![0].length)) l.grid = normalizeGridRows(l.grid);
-      const cols = l.grid[0].length;
-      if (l.grid.some((r) => r.length !== cols)) errs.push(`level ${l.n}: grid rows must all have length ${cols}`);
+      const cols = modeGridWidth(l.grid);
+      for (let ri = 0; ri < l.grid.length; ri++) {
+        const r = l.grid[ri];
+        if (r.length !== cols) {
+          errs.push(`level ${l.n} row ${ri + 1}: length ${r.length} ("${r}") != expected ${cols} — match row width and remove any stray spaces`);
+        }
+      }
       const flat = l.grid.join('');
+      if (flat.includes('.') && flat.includes(' ') && /T/.test(flat)) {
+        errs.push(`level ${l.n}: grid contains stray space ' ' — use '.' for floor (or '#' for wall), never spaces`);
+      }
       const sCount = (flat.match(/S/g) ?? []).length;
       if (sCount !== 1) errs.push(`level ${l.n}: grid must contain exactly one 'S' spawn (found ${sCount})`);
       if (!l.tileSize) errs.push(`level ${l.n}: set tileSize (logical px) to match TUNING.world.tileSize`);
@@ -129,16 +151,23 @@ export function validatePlan(g: GamePlan, t: TriageResult, prompt = ''): string 
       || (/\b(crate|box|block|sokoban)s?\b/i.test(g.design.coreLoop) && /\btargets?\b/i.test(g.design.coreLoop))
     );
     if (isCrateTargetPuzzle) {
+      const skipBfsLevels = new Set<number>();
       for (const l of g.design.content.levels) {
         if (!l.grid?.length) continue;
+        const w = l.grid[0].length;
+        if (l.grid.some((r) => r.length !== w)) { skipBfsLevels.add(l.n); continue; }
         const m = gridMarkers(l.grid, 'Cc$*&TtJ');
         const crates = (m['C']?.length ?? 0) + (m['c']?.length ?? 0) + (m['$']?.length ?? 0) + (m['*']?.length ?? 0) + (m['&']?.length ?? 0);
         const targets = (m['T']?.length ?? 0) + (m['t']?.length ?? 0) + (m['J']?.length ?? 0) + (m['*']?.length ?? 0) + (m['&']?.length ?? 0);
-        if (crates < 1) errs.push(`level ${l.n}: crate-target grid has no 'C' crate`);
-        if (targets < 1) errs.push(`level ${l.n}: crate-target grid has no 'T' target — add ${Math.max(1, crates)} 'T' target(s)`);
-        else if (targets < crates) errs.push(`level ${l.n}: grid has ${crates} crate(s) ('C') but only ${targets} target(s) ('T') — need at least as many 'T' targets as 'C' crates`);
+        if (crates < 1) { errs.push(`level ${l.n}: crate-target grid has no 'C' crate`); skipBfsLevels.add(l.n); }
+        else if (targets < 1) { errs.push(`level ${l.n}: crate-target grid has no 'T' target — add ${crates} 'T' target(s)`); skipBfsLevels.add(l.n); }
+        else if (targets < crates) { errs.push(`level ${l.n}: grid has ${crates} crate(s) ('C') but only ${targets} target(s) ('T') — need ${crates} targets`); skipBfsLevels.add(l.n); }
+        else if (crates < targets) { errs.push(`level ${l.n}: grid has ${crates} crate(s) ('C') but ${targets} target(s) ('T') — counts must match (add ${targets - crates} crate(s) or remove extra targets)`); skipBfsLevels.add(l.n); }
       }
-      errs.push(...validatePlanSokobanBoards(g));
+      const filteredPlan = skipBfsLevels.size
+        ? { ...g, design: { ...g.design, content: { ...g.design.content, levels: g.design.content.levels.filter((l) => !skipBfsLevels.has(l.n)) } } }
+        : g;
+      errs.push(...validatePlanSokobanBoards(filteredPlan));
     }
     // Continuous top-down games with lives HUD need at least one hazard ('A'/'E'/'H'/'Q') on level 1's grid
     // so grid is the SSOT and deterministic lose proof (solveTopDownLose) can reach a threat.

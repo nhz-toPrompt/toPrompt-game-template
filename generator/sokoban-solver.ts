@@ -84,6 +84,9 @@ export function solveSokobanPlanGrid(grid: string[], opts: SokobanCheckOptions =
   if (targets.length < crates.length) {
     return { solvable: false, error: `${label}grid has ${crates.length} crate(s) but only ${targets.length} target(s) — need at least as many targets as crates` };
   }
+  if (crates.length < targets.length) {
+    return { solvable: false, error: `${label}grid has ${crates.length} crate(s) but ${targets.length} target(s) — counts must match (add ${targets.length - crates.length} crate(s) or remove extra targets)` };
+  }
 
   const tileAt = (x: number, y: number): Tile => (x < 0 || y < 0 || x >= w || y >= h ? 'wall' : tiles[y][x]);
   const isWall = (x: number, y: number) => tileAt(x, y) === 'wall';
@@ -102,7 +105,7 @@ export function solveSokobanPlanGrid(grid: string[], opts: SokobanCheckOptions =
     if (!astarGrid(grid, startPos, { c: cr.x, r: cr.y })) {
       return { solvable: false, error: `${label}crate at (${cr.x},${cr.y}) is unreachable from spawn (${px},${py})` };
     }
-    if (!isTarget(cr.x, cr.y) && !isIce(cr.x, cr.y)) {
+    if (!isTarget(cr.x, cr.y)) {
       const hBlocked = isWall(cr.x - 1, cr.y) || isWall(cr.x + 1, cr.y);
       const vBlocked = isWall(cr.x, cr.y - 1) || isWall(cr.x, cr.y + 1);
       if (hBlocked && vBlocked) {
@@ -195,9 +198,46 @@ export function solveSokobanPlanGrid(grid: string[], opts: SokobanCheckOptions =
     const msg = (e as Error).message;
     const targetsDesc = targets.map((t) => `(${t.x},${t.y})`).join(', ');
     const cratesDesc = crates.map((c) => `(${c.x},${c.y})`).join(', ');
+    const wallHints: string[] = [];
+    for (const cr of crates) {
+      if (isTarget(cr.x, cr.y)) continue;
+      // Check if crate is trapped on a 1-wide horizontal wall rail (cannot be pushed off row cr.y).
+      for (const wallDy of [-1, 1] as const) {
+        if (!isWall(cr.x, cr.y + wallDy)) continue;
+        let minX = cr.x;
+        let maxX = cr.x;
+        while (!isWall(minX - 1, cr.y) && isWall(minX - 1, cr.y + wallDy)) minX--;
+        while (!isWall(maxX + 1, cr.y) && isWall(maxX + 1, cr.y + wallDy)) maxX++;
+        if (isWall(minX - 1, cr.y) && isWall(maxX + 1, cr.y)) {
+          const segCrates = crates.filter((c) => c.y === cr.y && c.x >= minX && c.x <= maxX).length;
+          const segTargets = targets.filter((t) => t.y === cr.y && t.x >= minX && t.x <= maxX).length;
+          if (segCrates > segTargets) {
+            wallHints.push(`crate (${cr.x},${cr.y}) sits against horizontal '#' wall (y=${cr.y + wallDy}) and can NEVER be pushed off row ${cr.y} — move crates inward (>=2 cells from outer '#' walls) unless its target is on row ${cr.y}`);
+            break;
+          }
+        }
+      }
+      // Check if crate is trapped on a 1-wide vertical wall rail (cannot be pushed off col cr.x).
+      for (const wallDx of [-1, 1] as const) {
+        if (!isWall(cr.x + wallDx, cr.y)) continue;
+        let minY = cr.y;
+        let maxY = cr.y;
+        while (!isWall(cr.x, minY - 1) && isWall(cr.x + wallDx, minY - 1)) minY--;
+        while (!isWall(cr.x, maxY + 1) && isWall(cr.x + wallDx, maxY + 1)) maxY++;
+        if (isWall(cr.x, minY - 1) && isWall(cr.x, maxY + 1)) {
+          const segCrates = crates.filter((c) => c.x === cr.x && c.y >= minY && c.y <= maxY).length;
+          const segTargets = targets.filter((t) => t.x === cr.x && t.y >= minY && t.y <= maxY).length;
+          if (segCrates > segTargets) {
+            wallHints.push(`crate (${cr.x},${cr.y}) sits against vertical '#' wall (x=${cr.x + wallDx}) and can NEVER be pushed off col ${cr.x} — move crates inward (>=2 cells from outer '#' walls) unless its target is on col ${cr.x}`);
+            break;
+          }
+        }
+      }
+    }
+    const hintSuffix = wallHints.length ? ` ${wallHints.slice(0, 2).join('; ')}.` : '';
     return {
       solvable: false,
-      error: `${msg} — crates at ${cratesDesc}, targets at ${targetsDesc}. Check ice slide stops (walls '#' or non-ice '.' tiles aligned to target rows/cols so crates and player can stop and change direction).`,
+      error: `${msg} — crates at ${cratesDesc}, targets at ${targetsDesc}.${hintSuffix} Check ice slide stops (walls '#' or non-ice '.'/'T' tiles aligned to target rows/cols so crates and player can stop and change direction).`,
     };
   }
 }

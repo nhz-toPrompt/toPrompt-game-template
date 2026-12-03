@@ -161,9 +161,9 @@ export async function callStructured<T>(ctx: RunContext, call: StructuredCall<T>
   // Connection retries are separate from validation attempts: a dropped stream must not burn the only
   // validation retry (and "Connection error." from the SDK must match — earlier regex missed it).
   const MAX_CONNECTION_RETRIES = 4;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    // Attempt 3 only when allowed and the model made progress (attempt 2 failed for a new reason).
-    if (attempt === 2 && !(call.extraRetryOnNewProblem && problems[1] !== problems[0])) break;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    // Attempts 3 & 4 only when allowed and the previous attempt made progress (failed for a new reason).
+    if (attempt >= 2 && (!call.extraRetryOnNewProblem || problems[attempt - 1] === problems[attempt - 2])) break;
     const forced = !forcedUnsupported.has(model);
     const sys = forced ? system : [...system, { type: 'text' as const, text: `Respond only by calling the ${call.tool.name} tool exactly once.` }];
     const request: Anthropic.MessageCreateParamsNonStreaming = {

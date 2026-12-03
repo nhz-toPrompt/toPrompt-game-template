@@ -536,4 +536,104 @@ export class GameScene extends BaseScene {
     'Collect all crystals and reach the exit portal',
   );
   assert.deepEqual(infCrystalPortal.objectiveChars, ['C', 'P']);
+
+  // Priority 7A: Sokoban validator catches crates < targets, corner deadlocks on ice, wall-rail deadlocks, and space-ragged rows.
+  const mismatch = solveSokobanPlanGrid([
+    '#######',
+    '#S.C..#',
+    '#.....#',
+    '#T...T#',
+    '#######',
+  ]);
+  assert.equal(mismatch.solvable, false);
+  assert.match(mismatch.error ?? '', /counts must match|1 crate\(s\) but 2 target\(s\)/i);
+
+  const iceCorner = solveSokobanPlanGrid([
+    '#####',
+    '#IC.#',
+    '#S.T#',
+    '#####',
+  ]);
+  assert.equal(iceCorner.solvable, false);
+  assert.match(iceCorner.error ?? '', /corner \(deadlock\)|unsolvable/i);
+
+  const wallRail = solveSokobanPlanGrid([
+    '#######',
+    '#S.C..#',
+    '#.....#',
+    '#...T.#',
+    '#######',
+  ]);
+  assert.equal(wallRail.solvable, false);
+  assert.match(wallRail.error ?? '', /horizontal '#' wall.*never be pushed off row 1/i);
+
+  // Ragged row with stray space ("#CIIIII T#" length 10 vs 9) must be flagged rather than stretching other rows.
+  const raggedPlan: GamePlan = {
+    config: {
+      id: 'ice-ragged-test',
+      title: 'Ice Test',
+      tagline: 'Slide crates',
+      style: 'grid',
+      orientation: 'portrait',
+      pixelArt: false,
+      physics: { engine: 'none' },
+      controls: { scheme: 'swipe', hint: 'arrows', touchHint: 'swipe' },
+      hud: [{ key: 'level', label: 'Level', format: 'number' }],
+      startScene: 'Puzzle',
+      levels: 1,
+      theme: { background: '#0d1b2e', primary: '#6ecfff', accent: '#ffd166', text: '#ffffff', font: 'rounded' },
+      features: { localLeaderboard: false, dailyChallenge: false },
+      addons: [],
+    },
+    design: {
+      coreLoop: 'Push crates onto targets across ice tiles.',
+      entities: [{ name: 'Board', role: 'Rules', behaviour: 'move/undo/clone/key/solved' }],
+      content: {
+        levels: [{
+          n: 1,
+          name: 'Switchback',
+          goal: 'Push crates onto targets.',
+          layout: '9x9 grid',
+          tileSize: 72,
+          grid: [
+            '#########',
+            '#S..C...#',
+            '#.......#',
+            '#CIIIII T#',
+            '#.....T.#',
+            '#########',
+          ],
+        }],
+        endless: '',
+      },
+      scoring: '1 point per level',
+      difficulty: 'Easy',
+      feel: [{ moment: 'slide', fx: 'squash', sound: 'tone' }],
+      art: {
+        style: 'Clean vector art',
+        palette: ['#0d1b2e', '#6ecfff', '#ffd166', '#ffffff', '#1a3a5c'],
+        light: 'Top-left',
+        layers: ['Gradient backdrop'],
+        sprites: [{ key: 'tiles', role: 'terrain', method: 'fromCanvas', w: 72, h: 72, frames: 1, description: 'Tile' }],
+      },
+    },
+    scenes: [
+      { key: 'Boot', file: 'scenes/BootScene.ts', role: 'Generate art' },
+      { key: 'Puzzle', file: 'scenes/PuzzleScene.ts', role: 'Play puzzle' },
+    ],
+    files: [
+      { path: 'scenes/index.ts', purpose: 'exports scenes', exports: ['scenes'] },
+      { path: 'scenes/BootScene.ts', purpose: 'boot', exports: ['BootScene'] },
+      { path: 'scenes/PuzzleScene.ts', purpose: 'puzzle', exports: ['PuzzleScene'] },
+      { path: 'entities/Board.ts', purpose: 'rules', exports: ['Board'] },
+      { path: 'data/levels.ts', purpose: 'levels', exports: ['LEVELS'] },
+      { path: 'data/tuning.ts', purpose: 'tuning', exports: ['TUNING'] },
+      { path: 'data/solutions.ts', purpose: 'solutions', exports: ['solutions'] },
+    ],
+    choices: ['Swipe controls', 'Portrait mode', 'Undo allowed'],
+    solutionsRequired: true,
+  };
+  const errRagged = validatePlan(raggedPlan, { supported: true, style: 'grid', clarity: 'clear', questions: [], addons: [] }, 'ice sokoban');
+  assert.ok(errRagged && /length 10.*!= expected 9/i.test(errRagged), `expected ragged row length error, got: ${errRagged}`);
+  assert.ok(errRagged && /stray space ' '/i.test(errRagged), `expected stray space error, got: ${errRagged}`);
 });
