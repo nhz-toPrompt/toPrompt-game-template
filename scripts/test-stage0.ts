@@ -14,6 +14,14 @@ import { StreamUsageTracker } from '../generator/llm';
 import { loadCheckpoint, runtimeFailureCount } from '../generator/run';
 import type { GamePlan, TriageResult } from '../generator/schemas';
 import { isCrateTargetPuzzlePlan, solveSokobanPlanGrid, validatePlanSokobanBoards } from '../generator/sokoban-solver';
+import {
+  extractGridsDetailed,
+  isContinuousTopDownPlan,
+  isTileStepPlan,
+  planNeedsCharGrid,
+  validatePlanAgainstLevels,
+  workspaceIsTileStep,
+} from '../generator/level-geometry';
 import { validatePlan } from '../generator/steps/plan';
 import { parseTsc } from '../generator/steps/checks';
 import { prepareApp } from '../generator/steps/config';
@@ -636,4 +644,101 @@ export class GameScene extends BaseScene {
   const errRagged = validatePlan(raggedPlan, { supported: true, style: 'grid', clarity: 'clear', questions: [], addons: [] }, 'ice sokoban');
   assert.ok(errRagged && /length 10.*!= expected 9/i.test(errRagged), `expected ragged row length error, got: ${errRagged}`);
   assert.ok(errRagged && /stray space ' '/i.test(errRagged), `expected stray space error, got: ${errRagged}`);
+});
+
+// ── Priority 7B: R16 & plan char-grid scoping across all 5 styles ──────────
+
+test('Priority 7B: non-char-grid games (platformer, match-3, wave shooter, story) skip char-grid R16 while Astro & Sokoban keep enforcing it', () => {
+  // 1) rooftop-cat (platformer with gravityY > 0 and coordinate platforms in levels.ts) must pass R16 cleanly.
+  const rooftopPlan = JSON.parse(readFileSync(join(ROOT, 'runs/20261203-112535-rooftop-cat-evp4/plan.json'), 'utf8')) as GamePlan;
+  assert.equal(planNeedsCharGrid(rooftopPlan), false);
+  const rooftopCoordLevels = `export const LEVELS = [{ platforms: [{ x: 80, y: 560, w: 280 }], fish: [], flag: { x: 200, y: 560 }, spawn: { x: 100, y: 560 }, worldW: 2400 }];`;
+  assert.deepEqual(validatePlanAgainstLevels(rooftopPlan, rooftopCoordLevels), []);
+
+  // 2) Match-3 (style: 'grid', controls: 'pointer') must not require char grids / 'S' spawn or trigger workspaceIsTileStep.
+  const match3Plan: GamePlan = {
+    ...rooftopPlan,
+    config: {
+      ...rooftopPlan.config,
+      id: 'gem-match-test',
+      style: 'grid',
+      physics: { engine: 'none' },
+      controls: { scheme: 'pointer', hint: 'Click swap', touchHint: 'Tap swap' },
+      levels: 3,
+    },
+    design: {
+      ...rooftopPlan.design,
+      coreLoop: 'Swap adjacent gems in a match-3 board to clear 3+ gems before moves run out.',
+      content: {
+        levels: [
+          { n: 1, name: 'L1', goal: 'Reach 1000 points in 20 moves.', layout: '8x8 gem board, 20 moves' },
+          { n: 2, name: 'L2', goal: 'Reach 2000 points in 22 moves.', layout: '8x8 gem board, 22 moves' },
+          { n: 3, name: 'L3', goal: 'Reach 3000 points in 25 moves.', layout: '8x8 gem board, 25 moves' },
+        ],
+        endless: '',
+      },
+      art: {
+        ...rooftopPlan.design.art,
+        layers: ['Lit gem backdrop'],
+      },
+    },
+    files: [
+      { path: 'scenes/index.ts', purpose: 'scenes', exports: ['scenes'] },
+      { path: 'scenes/BootScene.ts', purpose: 'boot', exports: ['BootScene'] },
+      { path: 'scenes/GameScene.ts', purpose: 'game', exports: ['GameScene'] },
+      { path: 'entities/Board.ts', purpose: 'match-3 swap board', exports: ['Board'] },
+      { path: 'data/levels.ts', purpose: 'levels', exports: ['LEVELS'] },
+      { path: 'data/tuning.ts', purpose: 'tuning', exports: ['TUNING'] },
+      { path: 'data/solutions.ts', purpose: 'solutions', exports: ['solutions'] },
+    ],
+  };
+  assert.equal(isTileStepPlan(match3Plan), false);
+  assert.equal(planNeedsCharGrid(match3Plan), false);
+  assert.equal(validatePlan(match3Plan, { supported: true, style: 'grid', clarity: 'clear', questions: [], addons: [] }, 'match-3 gems'), null);
+  assert.deepEqual(validatePlanAgainstLevels(match3Plan, 'export const LEVELS = [{ rows: 8, cols: 8, moves: 20, grid: [[0,1],[2,3]] }];'), []);
+  assert.equal(extractGridsDetailed('export const LEVELS = [{ grid: [[0,1],[2,3]] }, { grid: [] }];').malformed.length, 0);
+  assert.equal(
+    workspaceIsTileStep((p) => (p === 'src/game/entities/Board.ts' ? 'export class Board { swap(r1:number,c1:number,r2:number,c2:number){} }' : p === 'src/game/data/tuning.ts' ? 'export const TUNING = { tweenMs: 120 };' : undefined)),
+    false,
+  );
+
+  // 3) Open-arena space wave shooter (gravityY: 0, multi-wave) must not force char grids or top-down steer solver.
+  const wavePlan: GamePlan = {
+    ...rooftopPlan,
+    config: {
+      ...rooftopPlan.config,
+      id: 'space-waves-test',
+      style: 'action',
+      physics: { engine: 'arcade', gravityY: 0 },
+      controls: { scheme: 'dpad+1', hint: 'Move & shoot', touchHint: 'Move & fire' },
+      levels: 3,
+    },
+    design: {
+      ...rooftopPlan.design,
+      coreLoop: 'Top-down space shooter fighting waves of enemies and a boss on wave 3.',
+      content: {
+        levels: [
+          { n: 1, name: 'Wave 1', goal: 'Destroy 8 scouts.', layout: 'Open starfield arena, 8 scouts' },
+          { n: 2, name: 'Wave 2', goal: 'Destroy 12 fighters.', layout: 'Open starfield arena, 12 fighters' },
+          { n: 3, name: 'Wave 3', goal: 'Defeat the dreadnought boss.', layout: 'Open starfield arena, 1 boss' },
+        ],
+        endless: '',
+      },
+    },
+  };
+  assert.equal(isContinuousTopDownPlan(wavePlan), false);
+  assert.equal(planNeedsCharGrid(wavePlan), false);
+  assert.equal(validatePlan(wavePlan, { supported: true, style: 'action', clarity: 'clear', questions: [], addons: [] }, 'top-down space shooter'), null);
+  assert.deepEqual(validatePlanAgainstLevels(wavePlan, 'export const LEVELS = [{ wave: 1, enemies: [] }, { wave: 2, enemies: [] }, { wave: 3, enemies: [] }];'), []);
+
+  // 4) Astro Quest & Ice Sokoban plans STILL enforce char-grid R16 strictly.
+  const astroPlan = JSON.parse(readFileSync(join(ROOT, 'runs/20261203-101825-gen-s7ed/plan.json'), 'utf8')) as GamePlan;
+  assert.equal(isContinuousTopDownPlan(astroPlan), true);
+  assert.equal(planNeedsCharGrid(astroPlan), true);
+  assert.ok(validatePlanAgainstLevels(astroPlan, 'export const LEVELS = [];').some((i) => i.rule === 'R16'));
+
+  const icePlan = JSON.parse(readFileSync(join(ROOT, 'runs/20261203-110839-ice-sokoban-r5rb/plan.json'), 'utf8')) as GamePlan;
+  assert.equal(isTileStepPlan(icePlan), true);
+  assert.equal(planNeedsCharGrid(icePlan), true);
+  assert.ok(validatePlanAgainstLevels(icePlan, 'export const LEVELS = [];').some((i) => i.rule === 'R16'));
 });

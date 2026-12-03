@@ -5,7 +5,7 @@
 import { astarGrid, gridMarkers } from '../../src/game/core/solver';
 import type { RunContext } from '../context';
 import { exampleSummary } from '../examples';
-import { isContinuousTopDownPlan } from '../level-geometry';
+import { isContinuousTopDownPlan, isTileStepPlan, planHasStructuredGrids } from '../level-geometry';
 import { callStructured } from '../llm';
 import { loadPrompt, rulesDoc } from '../prompt-loader';
 import { GamePlan, type TriageResult } from '../schemas';
@@ -104,15 +104,23 @@ export function validatePlan(g: GamePlan, t: TriageResult, prompt = ''): string 
   if (c.levels > 1 && !g.solutionsRequired) errs.push(`solutionsRequired must be true: config.levels is ${c.levels}.`);
   if (!paths.includes('data/solutions.ts')) errs.push('files must include data/solutions.ts (every game proves it works: level solutions, or demo + lose for an endless game).');
   if (c.levels > 1 && g.design.content.levels.length !== c.levels) errs.push(`config.levels is ${c.levels} but design.content.levels has ${g.design.content.levels.length} entries.`);
-  // Tile-grid games need structured grids in the plan (SSOT for levels.ts, solutions, R16).
-  const needsGrid =
-    c.style === 'grid'
-    || (c.physics.engine === 'arcade' && c.physics.gravityY === 0 && g.design.content.levels.length > 0)
-    || g.design.content.levels.some((l) => /\d+\s*[×x]\s*\d+\s*tile/i.test(l.layout));
-  if (needsGrid) {
+  const isCrateTargetPuzzle = c.style === 'grid' && (
+    g.design.content.levels.some((l) => l.grid && /[Cc$*&]/.test(l.grid.join('')) && /[TtJ*&]/.test(l.grid.join('')))
+    || (/\b(crate|box|block|sokoban)s?\b/i.test(g.design.coreLoop) && /\btargets?\b/i.test(g.design.coreLoop))
+  );
+  // Character/tile-map games need structured char grids in the plan (SSOT for levels.ts, solutions, R16).
+  // Side-scrolling platformers, physics games, match-3/minesweeper/tactics boards, and open-arena wave shooters do not.
+  const needsCharGrid =
+    isCrateTargetPuzzle
+    || isContinuousTopDownPlan(g)
+    || isTileStepPlan(g);
+  const hasAnyGrid = planHasStructuredGrids(g);
+  if (needsCharGrid || hasAnyGrid) {
     for (const l of g.design.content.levels) {
       if (!l.grid?.length) {
-        errs.push(`level ${l.n}: tile-grid games must include design.content.levels[].grid (equal-length row strings with S and objectives) — prose layout alone is not enough`);
+        if (needsCharGrid) {
+          errs.push(`level ${l.n}: tile-grid games must include design.content.levels[].grid (equal-length row strings with S and objectives) — prose layout alone is not enough`);
+        }
         continue;
       }
       // Normalize short trailing rows (up to majority width), but leave wider outlier rows un-stretched so typos surface.
@@ -128,28 +136,29 @@ export function validatePlan(g: GamePlan, t: TriageResult, prompt = ''): string 
       if (flat.includes('.') && flat.includes(' ') && /T/.test(flat)) {
         errs.push(`level ${l.n}: grid contains stray space ' ' — use '.' for floor (or '#' for wall), never spaces`);
       }
-      const sCount = (flat.match(/S/g) ?? []).length;
-      if (sCount !== 1) errs.push(`level ${l.n}: grid must contain exactly one 'S' spawn (found ${sCount})`);
-      if (!l.tileSize) errs.push(`level ${l.n}: set tileSize (logical px) to match TUNING.world.tileSize`);
+      const expectsSpawn = needsCharGrid || flat.includes('S');
+      if (expectsSpawn) {
+        const sCount = (flat.match(/S/g) ?? []).length;
+        if (sCount !== 1) errs.push(`level ${l.n}: grid must contain exactly one 'S' spawn (found ${sCount})`);
+      }
+      if (needsCharGrid && !l.tileSize) errs.push(`level ${l.n}: set tileSize (logical px) to match TUNING.world.tileSize`);
       // Walkability: every N/P/G/E/X/C/T must be path-connected from S (no walled-in rooms).
       // Rejecting unsolvable plan grids here avoids an R16 deadlock (code must match a plan nobody can beat).
-      const markers = gridMarkers(l.grid, 'SNPACGEXTHQ');
-      const starts = markers['S'] ?? [];
-      if (starts.length === 1) {
-        for (const ch of ['N', 'P', 'G', 'E', 'X', 'C', 'T']) {
-          for (const p of markers[ch] ?? []) {
-            if (!astarGrid(l.grid, starts[0], p)) {
-              errs.push(`level ${l.n}: '${ch}' at (${p.c},${p.r}) is not reachable from S on plan.grid — open a path (do not wall in objectives or collectibles)`);
+      if (expectsSpawn) {
+        const markers = gridMarkers(l.grid, 'SNPACGEXTHQ');
+        const starts = markers['S'] ?? [];
+        if (starts.length === 1) {
+          for (const ch of ['N', 'P', 'G', 'E', 'X', 'C', 'T']) {
+            for (const p of markers[ch] ?? []) {
+              if (!astarGrid(l.grid, starts[0], p)) {
+                errs.push(`level ${l.n}: '${ch}' at (${p.c},${p.r}) is not reachable from S on plan.grid — open a path (do not wall in objectives or collectibles)`);
+              }
             }
           }
         }
       }
     }
     // Crate-on-target grid puzzles (Sokoban/ice-push): verify counts AND plan-time BFS solvability!
-    const isCrateTargetPuzzle = c.style === 'grid' && (
-      g.design.content.levels.some((l) => l.grid && /[Cc$*&]/.test(l.grid.join('')) && /[TtJ*&]/.test(l.grid.join('')))
-      || (/\b(crate|box|block|sokoban)s?\b/i.test(g.design.coreLoop) && /\btargets?\b/i.test(g.design.coreLoop))
-    );
     if (isCrateTargetPuzzle) {
       const skipBfsLevels = new Set<number>();
       for (const l of g.design.content.levels) {

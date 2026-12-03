@@ -40,9 +40,12 @@ export function extractGridsDetailed(src: string): ExtractGridsResult {
   const re = new RegExp(GRID_ARRAY_RE.source, 'g');
   let seen = 0;
   while ((m = re.exec(src))) {
+    const body = m[1];
+    // Ignore empty arrays, nested 2D arrays (`grid: [['R', ...]]`), and non-string arrays (`grid: [1, 2]`).
+    if (/^\s*\[/.test(body) || !/['"`]/.test(body)) continue;
     const index = seen++;
     const rows: string[] = [];
-    for (const sm of m[1].matchAll(/(['"`])([^\n]*?)\1/g)) {
+    for (const sm of body.matchAll(/(['"`])([^\n]*?)\1/g)) {
       const row = sm[2];
       if (row.length) rows.push(row);
     }
@@ -118,18 +121,27 @@ export function planHasBoard(plan: GamePlan): boolean {
 }
 
 const TILE_STEP_RE = /tile[- ]?(?:step|based|move|tween)|one.?tile|grid.?move|turn[- ]?based|tweenMs|smooth \d+\s*ms tween/i;
+const NON_STEP_GRID_RE = /\b(snake|2048|merge|match-?3|gem|swap|mine|sweeper|treasure[- ]?hunt|tactics|turn-?based combat)\b/i;
+const PUSH_SLIDE_RE = /\b(crate|box|sokoban|push|ice[- ]?slide)\b/i;
+const TOP_DOWN_GRID_RE = /\b(tile[- ]?(?:grid|map)|char[- ]?grid|maze|labyrinth|dungeon|rooms?|corridors?|walls?|portals?|power\s*nodes?|pressure\s*plates?|guards?|stealth|ruins)\b/i;
+const OPEN_ARENA_SHOOTER_RE = /\b(space\s*shooter|wave\s*shooter|waves?\s+of\s+enemies|bullet\s*hell|shoot[- ]?em[- ]?up|shmup|orbit|black\s*hole)\b/i;
 
-/** Plan asks for one-tile / Board movement (solveBfs), not continuous velocity holds. */
+/** Plan asks for directional one-tile / Board movement (solveBfs over DIRS), not pointer boards or continuous velocity. */
 export function isTileStepPlan(plan: GamePlan): boolean {
-  if (plan.config.style === 'grid') return true;
+  if (!plan.solutionsRequired) return false;
+  const scheme = plan.config.controls.scheme;
+  if (scheme === 'pointer' || scheme === 'none') return false;
+  const text = `${plan.design.coreLoop} ${plan.design.content.levels.map((l) => `${l.layout} ${l.goal}`).join(' ')}`;
+  if (NON_STEP_GRID_RE.test(text) && !PUSH_SLIDE_RE.test(text)) return false;
   if (planHasBoard(plan)) return true;
-  if (TILE_STEP_RE.test(plan.design.coreLoop)) return true;
-  return plan.design.content.levels.some((l) => TILE_STEP_RE.test(l.layout + l.goal));
+  if (TILE_STEP_RE.test(text)) return true;
+  if (plan.config.style === 'grid') return true;
+  return false;
 }
 
 /**
- * Continuous velocity top-down (Zelda-like free move): gravity 0, no Board/tile-step.
- * These get solveTopDownGrid from solutions-gen (not LLM timings).
+ * Continuous velocity top-down (Zelda-like free move over a char-grid map): gravity 0, no Board/tile-step.
+ * Open-arena wave shooters (space-waves, orbital games) return false and use LLM/wave demo/level scripts.
  */
 export function isContinuousTopDownPlan(plan: GamePlan): boolean {
   if (plan.config.style === 'grid' || plan.config.style === 'story' || plan.config.style === 'pointer') return false;
@@ -138,19 +150,35 @@ export function isContinuousTopDownPlan(plan: GamePlan): boolean {
   const phys = plan.config.physics;
   if (phys.engine === 'matter') return false;
   if (phys.engine === 'arcade' && phys.gravityY !== 0) return false;
-  return plan.config.levels >= 1 && plan.solutionsRequired;
+  if (!(plan.config.levels >= 1 && plan.solutionsRequired)) return false;
+  if (planHasStructuredGrids(plan)) return true;
+  const text = `${plan.design.coreLoop} ${plan.design.content.levels.map((l) => `${l.layout} ${l.goal}`).join(' ')}`;
+  if (OPEN_ARENA_SHOOTER_RE.test(text) && !/\b(tile[- ]?(?:grid|map)|char[- ]?grid|maze|labyrinth|dungeon)\b/i.test(text)) {
+    return false;
+  }
+  if (TOP_DOWN_GRID_RE.test(text)) return true;
+  return plan.design.content.levels.some((l) => /\d+\s*[×x]\s*\d+\s*tile/i.test(l.layout));
 }
 
 /** @deprecated use isContinuousTopDownPlan */
 export const isTopDownNavPlan = isContinuousTopDownPlan;
 
-/** Workspace looks like a tile-tween Board game (never use continuous holds). */
+/** True when the plan is expected to represent levels as character grids (`grid: string[]`). */
+export function planNeedsCharGrid(plan: GamePlan): boolean {
+  return planHasStructuredGrids(plan) || isContinuousTopDownPlan(plan) || isTileStepPlan(plan);
+}
+
+/** Workspace looks like a directional tile-tween Board game (never use continuous holds). */
 export function workspaceIsTileStep(wsRead: (path: string) => string | undefined): boolean {
-  if (wsRead('src/game/entities/Board.ts')) return true;
-  const tuning = wsRead('src/game/data/tuning.ts') ?? '';
-  if (/tweenMs\s*:/.test(tuning)) return true;
   const solutions = wsRead('src/game/data/solutions.ts') ?? '';
   if (/\bsolveBfs\s*\(/.test(solutions)) return true;
+  const board = wsRead('src/game/entities/Board.ts') ?? '';
+  const levels = wsRead('src/game/data/levels.ts') ?? '';
+  const tuning = wsRead('src/game/data/tuning.ts') ?? '';
+  const hasGrids = extractGridsFromLevelsSource(levels).length > 0;
+  const directionalBoard = !!board && /\bexport\s+type\s+Dir\b/.test(board) && /\bsolved\b/.test(board) && /\bclone\s*\(/.test(board);
+  if (directionalBoard && hasGrids) return true;
+  if (/tweenMs\s*:/.test(tuning) && hasGrids && !!board) return true;
   return false;
 }
 
@@ -191,16 +219,24 @@ export function validatePlanAgainstLevels(plan: GamePlan, levelsSrc: string | un
   if (plan.config.levels > 1 && planned.length !== plan.config.levels) {
     issues.push({ rule: 'R16', file: 'plan', line: 0, message: `plan config.levels is ${plan.config.levels} but design.content.levels has ${planned.length} — fix the plan before coding (this check ran after code)` });
   }
+  const expectsCharGrid = planNeedsCharGrid(plan);
   if (!levelsSrc) {
-    if (planned.length) issues.push({ rule: 'R16', file, line: 1, message: 'data/levels.ts is missing but the plan defines hand-made levels' });
+    if (expectsCharGrid && planned.length) {
+      issues.push({ rule: 'R16', file, line: 1, message: 'data/levels.ts is missing but the plan defines hand-made char-grid levels' });
+    }
     return issues;
   }
   const { grids, malformed } = extractGridsDetailed(levelsSrc);
   for (const m of malformed) {
     issues.push({ rule: 'R16', file, line: 1, message: m.message });
   }
+  if (!expectsCharGrid) {
+    // Non-char-grid games (platformers, physics castles, match-3, cards, story, open-arena shooters)
+    // represent levels via coordinates, entity lists, wave tables, or story nodes rather than `grid: string[]`.
+    return issues;
+  }
   if (planned.length && !grids.length) {
-    issues.push({ rule: 'R16', file, line: 1, message: 'plan has hand-made levels but data/levels.ts has no parseable grid: string[] arrays — use a char grid as the single source of truth' });
+    issues.push({ rule: 'R16', file, line: 1, message: 'plan has hand-made char-grid levels but data/levels.ts has no parseable grid: string[] arrays — use a char grid as the single source of truth' });
     return issues;
   }
   if (planned.length && grids.length !== planned.length) {
@@ -247,13 +283,18 @@ export function validatePlanAgainstLevels(plan: GamePlan, levelsSrc: string | un
       }
     }
 
-    if ((g.markers['S']?.length ?? 0) !== 1) {
+    const usesPlayerSpawn =
+      isContinuousTopDownPlan(plan)
+      || (isTileStepPlan(plan) && !NON_STEP_GRID_RE.test(`${plan.design.coreLoop} ${pl.goal} ${pl.layout}`))
+      || g.grid.some((r) => r.includes('S'))
+      || (pl.grid?.some((r) => r.includes('S')) ?? false);
+    if (usesPlayerSpawn && (g.markers['S']?.length ?? 0) !== 1) {
       issues.push({ rule: 'R16', file, line: 1, message: `${tag}: need exactly one 'S' spawn (found ${g.markers['S']?.length ?? 0})` });
     }
-    if ((g.markers['P']?.length ?? 0) < 1 && /portal|exit/i.test(pl.goal + pl.layout) && (g.markers['G']?.length ?? 0) < 1 && (g.markers['E']?.length ?? 0) < 1 && (g.markers['X']?.length ?? 0) < 1) {
+    if (usesPlayerSpawn && (g.markers['P']?.length ?? 0) < 1 && /portal|exit/i.test(pl.goal + pl.layout) && (g.markers['G']?.length ?? 0) < 1 && (g.markers['E']?.length ?? 0) < 1 && (g.markers['X']?.length ?? 0) < 1) {
       issues.push({ rule: 'R16', file, line: 1, message: `${tag}: plan mentions a portal/exit but levels.ts has no 'P', 'E', 'X', or 'G'` });
     }
-    if ((g.markers['S']?.length ?? 0) === 1) {
+    if (usesPlayerSpawn && (g.markers['S']?.length ?? 0) === 1) {
       const start = g.markers['S'][0];
       for (const ch of ['N', 'P', 'G', 'E', 'X', 'C', 'T']) {
         for (const p of g.markers[ch] ?? []) {
