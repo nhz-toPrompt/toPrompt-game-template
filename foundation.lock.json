@@ -13,9 +13,9 @@
     "src/components/game/hooks.ts": "d873488ae5d4d81c2813366a67efac287e17c646566b6c34b955293e8e7769cf",
     "src/components/game/overlays/DialogOverlay.tsx": "5eaaed421866fcbf0807a2c1336affbde4d8c8b04379e0dbb8d0cda8d9dd6556",
     "src/components/game/overlays/GameOverOverlay.tsx": "a57ff9ef68173d7c22e3f3ca0f99aee664bdb61c063e6603f8c33aaf27a2a9f8",
-    "src/components/game/overlays/LevelCompleteOverlay.tsx": "11283c53e26d69e23fd0168ff7813e7aa23c7c20aa5b93fb67f0ae4980f07f12",
+    "src/components/game/overlays/LevelCompleteOverlay.tsx": "4a50846de6a74638939d05c4dfaa7f24f9ea4a2be599eded14d8c120726c0f73",
     "src/components/game/overlays/Overlay.tsx": "edfb0882172e679b731bb5c7188a9c75ff5ec9de1c2c9f94a5562ae55f330959",
-    "src/components/game/overlays/PauseOverlay.tsx": "b21d2841ba6de021c23af2669192ce848d8ac9d4db952a975308392b7fb8e919",
+    "src/components/game/overlays/PauseOverlay.tsx": "99ecffc6812df2d2cfa9e2153c4678c9efc05017a151db8fba913b550c3ddc16",
     "src/components/game/overlays/SettingsDialog.tsx": "3db5dddd1fce1414aa48d13971a546889aa97925d4056408fa5138a2f68b58b8",
     "src/components/game/overlays/StartOverlay.tsx": "ab5f78971c0a48efa6e5e5386e4a5f6521929110d2cceb5eaf46ecd922e99e08",
     "src/components/game/overlays/StatsGrid.tsx": "c82c369c741653e9b75411bc42dbfc0e7c74eb14303d7bf8c6f66faa8b092b34",
@@ -26,7 +26,7 @@
     "src/game/core/camera.ts": "c738d76f73de1b3ce567f271c06d8b1821c5e010889237cfbe327a4ace56f8b4",
     "src/game/core/configSchema.ts": "d2120b4bdd609ef4a15ca025ea08a38aed1cfe25e83692efc0a6eb76f999005c",
     "src/game/core/controls.ts": "3b61fb79e1e1abf710fc3c4284a39b5b2028d4e2e61f75c8cf62f8f6f2bb4fcf",
-    "src/game/core/debug.ts": "8809ba0bd504546cdd0b57aac14765e03fa3227a8883484497182a0a525c388c",
+    "src/game/core/debug.ts": "3a8bdbc3ff59eba38371c03ce39ae526a1d83dfe530aef70820a9bc0baabc7f5",
     "src/game/core/dev/CameraConformanceScene.ts": "5ee8c4ed3a5dea5cdae44c81fc38a24b4c47c9122bf4fff61a09660b4fc60783",
     "src/game/core/dev/HarnessCanvas.tsx": "479e5713091c3eb2a0dd12de599482bec0342d984bd653004ae725fc8d1ffab0",
     "src/game/core/dev/StressScene.ts": "fb761cf0ec22e0f8826ec1a6d3e23de3cc4bb33749315923944366567930e0ef",
@@ -34,12 +34,12 @@
     "src/game/core/main.ts": "8084740ca8bd6b43b05f78649deb2b5e867ea6e3002e2f3bb49bc7948155ed61",
     "src/game/core/quality.ts": "c1fc3a3a17b68a9ee42013ae60c39ca1776f50918bd0afb9cc0fe3fbb398a0e1",
     "src/game/core/renderer.ts": "c9bd6eaa99536c3d92bc8b2543074222e4c1f7c62b67dcdecf1bcdff9111f03d",
-    "src/game/core/replay.ts": "3024844e1552600b1fde801d05834e27ce326d00cc3eca7362166f1fbf55533d",
+    "src/game/core/replay.ts": "951f44cd23c776e06222a33c0eb64bb86a3c50067c710143ae3f185611b6799a",
     "src/game/core/rng.ts": "424b99c65bfe44ac658c787687d3a3d98dad7091d43ca7e1101bc51784d88585",
     "src/game/core/settings.ts": "f17c38dfa6a9bdb1a7a34394dd2de6908bf786cbbb913dd7a6f89546ec01e0ab",
-    "src/game/core/solver.ts": "038c91e6924c048cb163dc7226785e7e22c4d816c7b1bcc6870242df83dce109",
+    "src/game/core/solver.ts": "5fee0d45b3722745d08ca91c22aa1ef7bd77990b30302df53638d6e49b3e7f01",
     "src/game/core/soundSynth.ts": "ba5e25a16aa48c2423e9ba158b74cb3eb084c96f3034371197a3afb616576d2a",
     "src/game/core/storage.ts": "63a77832ed032b9046c25c5a996f0946a4e450797b2a2570066a74929766431f",
-    "src/game/core/types.ts": "ab8dc9da1b9983cf4e55097a0e8554000c8fe6e23364a95e33d4584823151daa"
+    "src/game/core/types.ts": "8c5f89bca9ac440a4efe9b6221b939c0be639c0b4668e87e36be2229801d951d"
   }
 }

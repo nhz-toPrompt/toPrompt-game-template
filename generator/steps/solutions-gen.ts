@@ -4,7 +4,7 @@
  *  - Tile-step / Board games: solveBfs + keySteps (never continuous holds)
  * Never apply the continuous solver to a Board/tweenMs game — that was the Astro Quest timeout cause.
  */
-import { gridMarkers, solveTopDownGrid, solveTopDownLose } from '../../src/game/core/solver';
+import { gridMarkers, solveTopDownSteer, solveTopDownSteerLose } from '../../src/game/core/solver';
 import type { SolutionStep } from '../../src/game/core/types';
 import type { RunContext } from '../context';
 import {
@@ -194,14 +194,16 @@ function writeContinuousSolutions(ctx: RunContext, plan: GamePlan): SolutionsGen
         objectiveChars,
         interactChars,
       };
-      // Prefer routing around enemy/hazard tiles ('A','E','H') so open-loop replay doesn't walk into aliens.
+      // Prefer routing around enemy/hazard tiles ('A','E','H','Q') so static reachability checks respect guarded rooms,
+      // falling back to '#' only if an enemy sits directly in a doorway (which closed-loop combat clears with action1).
       let steps: SolutionStep[];
       try {
-        steps = solveTopDownGrid({ ...baseOpts, solidChars: '#AEH' });
+        steps = solveTopDownSteer({ ...baseOpts, solidChars: '#AEHQ', hazardChars: 'AEHQ' });
       } catch {
-        steps = solveTopDownGrid(baseOpts);
+        steps = solveTopDownSteer({ ...baseOpts, hazardChars: 'AEHQ' });
       }
-      ref.push({ n: g.n, steps: steps.length, lastAt: steps.reduce((m, s) => Math.max(m, s.at), 0) });
+      const timeoutAt = steps[0] && 'steer' in steps[0] ? (steps[0].steer.timeoutMs ?? 30_000) : 30_000;
+      ref.push({ n: g.n, steps: steps.length, lastAt: timeoutAt });
     } catch (e) {
       errors.push({
         file: GAME + LEVELS,
@@ -215,13 +217,13 @@ function writeContinuousSolutions(ctx: RunContext, plan: GamePlan): SolutionsGen
   let canLose = false;
   if (hasLivesHud(plan) && grids[0]) {
     try {
-      solveTopDownLose({
+      solveTopDownSteerLose({
         label: 'lose',
         grid: grids[0].grid,
         tileSize: tuning.tileSize,
         speed: tuning.speed,
         diagonalFactor: tuning.diagonalFactor,
-        hazardChars: 'AEH',
+        hazardChars: 'AEHQ',
       });
       canLose = true;
     } catch (e) {
@@ -239,14 +241,15 @@ function writeContinuousSolutions(ctx: RunContext, plan: GamePlan): SolutionsGen
     return { applied: false, reason: 'one or more levels unsolvable', errors, levels: grids.length, mode: 'continuous' };
   }
 
-  const loseImport = canLose || hasLivesHud(plan) ? ', solveTopDownLose' : '';
+  const loseImport = canLose || hasLivesHud(plan) ? ', solveTopDownSteerLose' : '';
   const loseType = hasLivesHud(plan) ? 'LoseSpec, ' : '';
   const parts: string[] = [
     '/**',
-    ' * Proof-of-play — continuous top-down via solveTopDownGrid (path speed = speed * diagonalFactor * √2 when diagonal).',
-    ' * Not for tile-step/Board games (those use solveBfs + justDown).',
+    ' * Proof-of-play — closed-loop top-down navigation & live combat via solveTopDownSteer.',
+    ' * Validates reachability in Node (R14) and steers dynamically from live scene telemetry during replay',
+    ' * (handles knockback, patrols, chase aggro, projectile evasion, and action1 combat).',
     ' */',
-    `import { solveTopDownGrid${loseImport} } from '@/game/core/solver';`,
+    `import { solveTopDownSteer${loseImport} } from '@/game/core/solver';`,
     `import type { ${loseType}SolutionStep } from '@/game/core/types';`,
     `import { LEVELS } from './levels';`,
     `import { TUNING } from './tuning';`,
@@ -266,7 +269,7 @@ function writeContinuousSolutions(ctx: RunContext, plan: GamePlan): SolutionsGen
     '    player?: { speed: number; diagonalFactor?: number; tweenMs?: number };',
     '    speed?: number;',
     '  };',
-    '  if (t.player?.tweenMs) throw new Error("tweenMs set: use Board solveBfs, not solveTopDownGrid");',
+    '  if (t.player?.tweenMs) throw new Error("tweenMs set: use Board solveBfs, not solveTopDownSteer");',
     '  const tileSize = t.world?.tileSize ?? t.tileSize;',
     '  const speed = t.player?.speed ?? t.speed;',
     '  if (tileSize == null || speed == null) throw new Error("TUNING must define world.tileSize and player.speed");',
@@ -295,9 +298,8 @@ function writeContinuousSolutions(ctx: RunContext, plan: GamePlan): SolutionsGen
     '  const { tileSize, speed, diagonalFactor } = nav();',
     '  const grid = gridOf(level);',
     '  const { objectiveChars, interactChars } = objectives(grid);',
-    '  const base = { label: `level ${n}`, grid, tileSize, speed, diagonalFactor, objectiveChars, interactChars };',
-    '  try { return solveTopDownGrid({ ...base, solidChars: "#AEH" }); }',
-    '  catch { return solveTopDownGrid(base); }',
+    '  const base = { label: `level ${n}`, grid, tileSize, speed, diagonalFactor, objectiveChars, interactChars, hazardChars: "AEHQ" };',
+    '  return solveTopDownSteer(base);',
     '}',
     '',
     'export const solutions: Record<number, SolutionStep[]> = Object.fromEntries(',
@@ -315,21 +317,9 @@ function writeContinuousSolutions(ctx: RunContext, plan: GamePlan): SolutionsGen
       'export const lose: LoseSpec = {',
       '  steps: (() => {',
       '    const { tileSize, speed, diagonalFactor } = nav();',
-      "    const approach = solveTopDownLose({ label: 'lose', grid: gridOf(LEVELS[0]), tileSize, speed, diagonalFactor, hazardChars: 'AEH' });",
-      '    // Re-engage after invincibility frames expire so multi-heart games actually reach gameOver.',
-      '    const lastMove = [...approach].reverse().find((s): s is Extract<SolutionStep, { action: string }> => "action" in s && s.down);',
-      '    const dir = lastMove?.action ?? "right";',
-      '    const opp = dir === "left" ? "right" : dir === "right" ? "left" : dir === "up" ? "down" : "up";',
-      '    let t = (approach[approach.length - 1]?.at ?? 800) + 1600;',
-      '    const extra: SolutionStep[] = [];',
-      '    for (let i = 0; i < 6; i++) {',
-      '      const a = i % 2 === 0 ? dir : opp;',
-      '      extra.push({ at: t, action: a, down: true }, { at: t + 450, action: a, down: false });',
-      '      t += 1900;',
-      '    }',
-      '    return [...approach, ...extra];',
+      "    return solveTopDownSteerLose({ label: 'lose', grid: gridOf(LEVELS[0]), tileSize, speed, diagonalFactor, hazardChars: 'AEHQ' });",
       '  })(),',
-      '  withinMs: 45_000,',
+      '  withinMs: 60_000,',
       '};',
       '',
     );
@@ -344,7 +334,7 @@ function writeContinuousSolutions(ctx: RunContext, plan: GamePlan): SolutionsGen
   ctx.workspace.write(GAME + SOLUTIONS, content, 'solutions-gen');
   ctx.emit('fileGenerated', { path: GAME + SOLUTIONS, bytes: Buffer.byteLength(content), step: 'solutions-gen' });
   ctx.emit('nodeProgress', { step: 'solutions-gen', status: 'done', levels: grids.length, applied: true, mode: 'continuous' });
-  return { applied: true, reason: 'wrote solveTopDownGrid solutions', errors, levels: grids.length, mode: 'continuous' };
+  return { applied: true, reason: 'wrote solveTopDownSteer solutions', errors, levels: grids.length, mode: 'continuous' };
 }
 
 /**

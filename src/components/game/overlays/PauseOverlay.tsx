@@ -18,7 +18,7 @@ export function PauseOverlay({ onResume, onRestart, onSettings }: { onResume: ()
           <Button size="lg" className="h-12 w-full max-w-56 text-base" onClick={onResume} autoFocus>
             <Play className="fill-current" /> Resume
           </Button>
-          <Button size="lg" variant="outline" className="h-11 w-full max-w-56" onClick={onRestart}>
+          <Button size="lg" variant="outline" className="h-11 w-full max-w-56" onClick={onRestart} data-testid="restart">
             <RotateCcw /> Restart
           </Button>
           <KeyHint>{hint('Press P or Esc to resume', 'Tap Resume to continue')}</KeyHint>

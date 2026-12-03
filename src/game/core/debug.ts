@@ -17,6 +17,7 @@ export interface GameDebug {
   refreshRate: number;
   fps: number;
   status: GameStatus;
+  stats: Record<string, string | number>;
   events: Record<string, number>;
   lastError: string | null;
   canvases: () => number;
@@ -45,6 +46,7 @@ export function installDebug(game: Phaser.Game): () => void {
     refreshRate: game.registry.get('refreshRate') ?? 60,
     fps: 0,
     status: 'loading',
+    stats: {},
     events: {},
     lastError: null,
     canvases: () => document.querySelectorAll('canvas').length,
@@ -61,6 +63,11 @@ export function installDebug(game: Phaser.Game): () => void {
     dbg.events[event] = (dbg.events[event] ?? 0) + 1;
     if (event === 'status') dbg.status = args[0] as GameStatus;
     if (event === 'quality-changed') dbg.quality = args[0] as Quality;
+    if (event === 'stat') {
+      const p = args[0] as { key?: string; value?: string | number } | undefined;
+      if (p?.key !== undefined) dbg.stats[p.key] = p.value!;
+    }
+    if (event === 'start-level' || event === 'start-game' || event === 'restart-game' || event === 'ready') dbg.stats = {};
     originalEmit.call(this, event, ...args);
   };
 

@@ -53,16 +53,37 @@ export type GameEvents = {
 };
 
 /**
+ * Declarative closed-loop top-down navigation/combat specification for __GAME_DEBUG__.replay.
+ * Serializable JSON (safe for Playwright page.evaluate and Node R14 validation).
+ */
+export interface TopDownSteerSpec {
+  mode: 'win' | 'lose';
+  grid: string[];
+  tileSize: number;
+  speed: number;
+  diagonalFactor?: number;
+  solidChars?: string;
+  objectiveChars?: string[];
+  interactChars?: string;
+  interactAction?: Action;
+  hazardChars?: string;
+  fireAction?: Action;
+  timeoutMs?: number;
+}
+
+/**
  * One timed input of a level solution (src/game/data/solutions.ts), replayed by __GAME_DEBUG__.replay.
  * `at` = ms of game time from the level start.
  *  - action: pressed/released through the same path as the on-screen touch controls
  *  - pointer: logical WORLD coordinates (converted to a real mouse event on the canvas)
  *  - choice: answers the next open dialog with this choice id ('' = continue a dialog without choices)
+ *  - steer: closed-loop state-aware steering/combat controller using live scene telemetry
  */
 export type SolutionStep =
   | { at: number; action: Action; down: boolean }
   | { at: number; pointer: { x: number; y: number; kind: 'down' | 'move' | 'up' } }
-  | { at: number; choice: string };
+  | { at: number; choice: string }
+  | { at: number; steer: TopDownSteerSpec };
 
 /** data/solutions.ts `demo` (endless games, R15): steps that raise a numeric HUD stat to at least `min` through real input. */
 export interface DemoSpec { steps: SolutionStep[]; stat: string; min: number }
@@ -73,3 +94,11 @@ export interface DemoSpec { steps: SolutionStep[]; stat: string; min: number }
  * an endless game without lives that truly cannot be lost (idle, sandbox) exports `lose = null`.
  */
 export interface LoseSpec { steps: SolutionStep[]; withinMs?: number }
+
+/** Optional alternate / branch proof (e.g. story losing/alternate ending). */
+export interface AlternateSpec {
+  label?: string;
+  steps: SolutionStep[];
+  expect?: 'won' | 'lost' | 'any';
+  withinMs?: number;
+}

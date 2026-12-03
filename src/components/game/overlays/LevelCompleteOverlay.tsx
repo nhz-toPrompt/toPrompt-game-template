@@ -19,7 +19,7 @@ export function LevelCompleteOverlay({ payload, onNext }: { payload: LevelComple
           </div>
           <p className="text-4xl font-bold tabular-nums">{payload.score.toLocaleString()}</p>
           <StatsGrid stats={payload.stats} />
-          <Button size="lg" className="h-12 w-full max-w-56 text-base" onClick={onNext} autoFocus>
+          <Button size="lg" className="h-12 w-full max-w-56 text-base" onClick={onNext} autoFocus data-testid="next-level">
             Next level <ArrowRight />
           </Button>
           <KeyHint>{hint('Press Space for the next level', 'Tap Next level to continue')}</KeyHint>

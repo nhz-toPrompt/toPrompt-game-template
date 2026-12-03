@@ -164,10 +164,26 @@ export const CheckError = z.object({
 export type CheckError = z.infer<typeof CheckError>;
 
 // ── Level solutions (src/game/data/solutions.ts) ─────────────────────────────
+export const TopDownSteerSpec = z.object({
+  mode: z.enum(['win', 'lose']),
+  grid: z.array(z.string().min(1)).min(1),
+  tileSize: z.number().positive(),
+  speed: z.number().positive(),
+  diagonalFactor: z.number().positive().optional(),
+  solidChars: z.string().optional(),
+  objectiveChars: z.array(z.string()).optional(),
+  interactChars: z.string().optional(),
+  interactAction: z.enum(ACTIONS).optional(),
+  hazardChars: z.string().optional(),
+  fireAction: z.enum(ACTIONS).optional(),
+  timeoutMs: z.number().positive().optional(),
+});
+
 export const SolutionStep = z.union([
   z.object({ at: z.number(), action: z.enum(ACTIONS), down: z.boolean() }),
   z.object({ at: z.number(), pointer: z.object({ x: z.number(), y: z.number(), kind: z.enum(['down', 'move', 'up']) }) }),
   z.object({ at: z.number(), choice: z.string() }),
+  z.object({ at: z.number(), steer: TopDownSteerSpec }),
 ]);
 export type SolutionStep = z.infer<typeof SolutionStep>;
 
