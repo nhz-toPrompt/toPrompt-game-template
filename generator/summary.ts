@@ -53,7 +53,7 @@ function causes(rs: RunReport[]): Array<{ cause: string; count: number; runs: st
   for (const r of rs) {
     if (r.status === 'playable' || r.status === 'compiles') continue;
     const id = r.testId ?? r.id;
-    if (r.status === 'error' || r.status === 'cost_cap' || r.status === 'cancelled') { add(`${r.status} @${r.failedStep}: ${(r.failure ?? '').split('\n')[0].slice(0, 120)}`, id); continue; }
+    if (r.status === 'error' || r.status === 'cost_cap' || r.status === 'cancelled' || r.status === 'running') { add(`${r.status} @${r.failedStep ?? 'unknown'}: ${(r.failure ?? 'interrupted').split('\n')[0].slice(0, 120)}`, id); continue; }
     if (r.status === 'unsupported') { add('triage said unsupported', id); continue; }
     const rules = new Map<string, string>();
     for (const e of r.lastErrors) {

@@ -14,14 +14,18 @@ function killGroup(pid: number | undefined, sig: NodeJS.Signals): void {
   if (!pid) return;
   try { process.kill(-pid, sig); } catch { /* already gone */ }
 }
+/** Kill every live child process group started by exec() or startDevServer(). */
+export function killAllGroups(sig: NodeJS.Signals = 'SIGKILL'): void {
+  for (const pid of [...liveGroups]) {
+    killGroup(pid, sig);
+    if (sig === 'SIGKILL') liveGroups.delete(pid);
+  }
+}
 let exitHooked = false;
 function hookExit(): void {
   if (exitHooked) return;
   exitHooked = true;
-  process.on('exit', () => { for (const pid of liveGroups) killGroup(pid, 'SIGKILL'); });
-  for (const sig of ['SIGINT', 'SIGTERM'] as const) {
-    process.once(sig, () => { for (const pid of liveGroups) killGroup(pid, 'SIGKILL'); process.exit(130); });
-  }
+  process.on('exit', () => killAllGroups('SIGKILL'));
 }
 
 /** Run a command; never throws on a non-zero exit. The API key is stripped from child environments.

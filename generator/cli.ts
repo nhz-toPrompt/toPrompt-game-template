@@ -1,15 +1,17 @@
 /**
- * pnpm gen "<prompt>" | --prompt-file <file> [--answers '{"q1":"..."}'] [--no-playtest] [--no-looks] [--screens] [--keep] [--force]
+ * pnpm gen "<prompt>" | --prompt-file <file> [--answers '{"q1":"..."}'] [--no-playtest] [--no-looks] [--screens] [--keep] [--force] [--headless | --profile headless|normal]
  *   --force: build even when triage says unsupported (the closest 2D single-player version)
- * pnpm gen:test [--ids a,b] [--style action] [--concurrency 2] [--budget 60] [--no-playtest] [--no-looks] [--label baseline] [--keep] [--keep-going]
+ * pnpm gen:test [--ids a,b] [--style action] [--concurrency 2] [--budget 60] [--no-playtest] [--no-looks] [--label baseline] [--keep] [--keep-going] [--headless | --profile headless|normal]
  *   Stops on the first failed build by default (no new builds start; running ones finish); --keep-going runs all.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
+import { resolvePlaytestProfile, type PlaytestProfile } from '../scripts/browser-profile';
 import { RunContext } from './context';
 import { loadGeneratorEnv } from './env';
 import { requireLlmEnv } from './llm';
+import { killAllGroups } from './proc';
 import { REPO_ROOT, runOne, type RunReport } from './run';
 import type { TriageResult } from './schemas';
 import * as triage from './steps/triage';
@@ -26,6 +28,11 @@ interface TestCase {
 function flag(args: string[], name: string): string | undefined {
   const i = args.indexOf(name);
   return i >= 0 ? args[i + 1] : undefined;
+}
+
+function resolveProfileFlag(args: string[]): PlaytestProfile {
+  if (args.includes('--headless')) return 'headless';
+  return resolvePlaytestProfile(flag(args, '--profile'));
 }
 
 async function askInTerminal(t: TriageResult): Promise<Record<string, string>> {
@@ -82,25 +89,86 @@ function printResult(r: RunReport) {
   console.log(`folder       runs/${r.id}`);
 }
 
-async function gen(args: string[]) {
+export interface InterruptController {
+  signal: AbortSignal;
+  interrupted: () => boolean;
+  setSummaryFlush: (fn: ((reason: string) => void) | null) => void;
+  dispose: () => void;
+}
+
+/** Wires SIGINT/SIGTERM/uncaught handlers so runs flush reports, summaries & child process groups cleanly. */
+export function installLifecycleHandlers(): InterruptController {
+  const ac = new AbortController();
+  let interrupted = false;
+  let flushSummary: ((reason: string) => void) | null = null;
+  let forceTimer: NodeJS.Timeout | undefined;
+
+  const onSignal = (sig: NodeJS.Signals) => {
+    if (interrupted) {
+      killAllGroups('SIGKILL');
+      process.exit(130);
+    }
+    interrupted = true;
+    console.error(`\n✋ received ${sig} — flushing partial reports & stopping subprocesses…`);
+    ac.abort(new Error(`interrupted (${sig})`));
+    forceTimer = setTimeout(() => {
+      try { flushSummary?.(`interrupted (${sig})`); } catch { /* ignore */ }
+      killAllGroups('SIGKILL');
+      process.exit(130);
+    }, 8000);
+    forceTimer.unref();
+  };
+
+  const onFatal = (err: unknown) => {
+    const msg = err instanceof Error ? err.stack ?? err.message : String(err);
+    console.error('✗ fatal:', msg);
+    if (!ac.signal.aborted) ac.abort(err);
+    try { flushSummary?.(`fatal error: ${msg.split('\n')[0].slice(0, 120)}`); } catch { /* ignore */ }
+    killAllGroups('SIGKILL');
+    process.exit(1);
+  };
+
+  process.on('SIGINT', onSignal);
+  process.on('SIGTERM', onSignal);
+  process.on('uncaughtException', onFatal);
+  process.on('unhandledRejection', onFatal);
+
+  return {
+    signal: ac.signal,
+    interrupted: () => interrupted,
+    setSummaryFlush: (fn) => { flushSummary = fn; },
+    dispose: () => {
+      if (forceTimer) clearTimeout(forceTimer);
+      process.off('SIGINT', onSignal);
+      process.off('SIGTERM', onSignal);
+      process.off('uncaughtException', onFatal);
+      process.off('unhandledRejection', onFatal);
+    },
+  };
+}
+
+async function gen(args: string[], life: InterruptController) {
   // A long prompt with quotes is safer in a file (shell quoting once cut a prompt at its first inner quote).
   const file = flag(args, '--prompt-file');
-  const prompt = file ? readFileSync(file, 'utf8').trim() : args.find((a, i) => !a.startsWith('--') && !(i > 0 && ['--answers', '--prompt-file'].includes(args[i - 1])));
-  if (!prompt) { console.error('Usage: pnpm gen "<prompt>" | --prompt-file <file> [--answers JSON] [--no-playtest] [--screens] [--keep]'); process.exit(1); }
+  const valueFlags = new Set(['--answers', '--prompt-file', '--profile']);
+  const prompt = file ? readFileSync(file, 'utf8').trim() : args.find((a, i) => !a.startsWith('--') && !(i > 0 && valueFlags.has(args[i - 1])));
+  if (!prompt) { console.error('Usage: pnpm gen "<prompt>" | --prompt-file <file> [--answers JSON] [--no-playtest] [--screens] [--keep] [--headless]'); process.exit(1); }
   const answers = flag(args, '--answers') ? JSON.parse(flag(args, '--answers')!) as Record<string, string> : undefined;
+  const playtestProfile = resolveProfileFlag(args);
   const r = await runOne(
     { prompt, answers, ask: answers ? undefined : askInTerminal, force: args.includes('--force') },
-    { playtest: !args.includes('--no-playtest'), looks: !args.includes('--no-looks'), screens: args.includes('--screens'), keep: args.includes('--keep'), interactive: true, costCap: PER_RUN_CAP },
+    { playtest: !args.includes('--no-playtest'), looks: !args.includes('--no-looks'), screens: args.includes('--screens'), keep: args.includes('--keep'), interactive: true, costCap: PER_RUN_CAP, playtestProfile, signal: life.signal },
     liveLogger(),
   );
   printResult(r);
-  process.exit(r.status === 'playable' || r.status === 'compiles' ? 0 : 1);
+  killAllGroups('SIGKILL');
+  process.exit(life.interrupted() ? 130 : (r.status === 'playable' || r.status === 'compiles' ? 0 : 1));
 }
 
 export interface TriageExtraResult { id: string; prompt: string; correct: boolean; detail: string; costUsd: number }
 
-async function triageOnly(tc: TestCase): Promise<TriageExtraResult> {
-  const ctx = new RunContext(`triage-${tc.id}`, join(REPO_ROOT, 'runs', `triage-${tc.id}-${Date.now()}`), '', REPO_ROOT, new Workspace(), { playtest: false, screens: false, keep: false, interactive: false, costCap: PER_RUN_CAP });
+async function triageOnly(tc: TestCase, signal?: AbortSignal): Promise<TriageExtraResult> {
+  const ctx = new RunContext(`triage-${tc.id}`, join(REPO_ROOT, 'runs', `triage-${tc.id}-${Date.now()}`), '', REPO_ROOT, new Workspace(), { playtest: false, screens: false, keep: false, interactive: false, costCap: PER_RUN_CAP, signal });
   try {
     const t = await triage.step({ prompt: tc.prompt }, ctx);
     const e = tc.expect ?? {};
@@ -116,7 +184,7 @@ async function triageOnly(tc: TestCase): Promise<TriageExtraResult> {
   }
 }
 
-async function genTest(args: string[]) {
+async function genTest(args: string[], life: InterruptController) {
   const all = JSON.parse(readFileSync(join(REPO_ROOT, 'generator/testset/prompts.json'), 'utf8')) as TestCase[];
   const ids = flag(args, '--ids')?.split(',');
   const style = flag(args, '--style');
@@ -124,6 +192,7 @@ async function genTest(args: string[]) {
   const budget = Number(flag(args, '--budget') ?? 60);
   const label = flag(args, '--label') ?? 'run';
   const playtestOn = !args.includes('--no-playtest');
+  const playtestProfile = resolveProfileFlag(args);
   const stopOnFail = !args.includes('--keep-going');
   let stopped: string | null = null;
   const chosen = all.filter((t) => (!ids || ids.includes(t.id)) && (!style || t.style === style));
@@ -133,11 +202,34 @@ async function genTest(args: string[]) {
   let spent = 0;
   const reports: RunReport[] = [];
   const skipped: string[] = [];
-  console.log(`gen:test "${label}" — ${builds.length} builds + ${extras.length} triage cases · concurrency ${concurrency} · budget $${budget}${stopOnFail ? ' · stops on the first failed build' : ''}`);
+  const startedIds = new Set<string>();
+  let summaryWritten = false;
+  console.log(`gen:test "${label}" — ${builds.length} builds + ${extras.length} triage cases · concurrency ${concurrency} · budget $${budget} · profile ${playtestProfile}${stopOnFail ? ' · stops on the first failed build' : ''}`);
 
   const extraResults: TriageExtraResult[] = [];
+  const flushSummary = (reason?: string | null) => {
+    if (summaryWritten) return;
+    summaryWritten = true;
+    const allSkipped = [...new Set([...skipped, ...builds.filter((b) => !startedIds.has(b.id) && !reports.some((r) => r.testId === b.id)).map((b) => b.id)])];
+    const files = writeSummary({
+      label,
+      reports,
+      extras: extraResults,
+      skipped: allSkipped,
+      stopped: stopped ?? reason ?? null,
+      budget,
+      spent,
+      wallMs: Date.now() - t0,
+      playtest: playtestOn,
+      cases: builds.map((b) => ({ id: b.id, style: b.style })),
+    });
+    console.log(`\nsummary → ${files.md}\n          ${files.json}`);
+  };
+  life.setSummaryFlush((reason) => flushSummary(reason));
+
   for (const tc of extras) {
-    const r = await triageOnly(tc);
+    if (life.signal.aborted) break;
+    const r = await triageOnly(tc, life.signal);
     spent += r.costUsd;
     extraResults.push(r);
     console.log(`  ${r.correct ? '✓' : '✗'} triage ${tc.id}: ${r.detail}`);
@@ -147,17 +239,18 @@ async function genTest(args: string[]) {
   const worker = async () => {
     while (next < builds.length) {
       const tc = builds[next++];
-      if (spent >= budget || stopped) { skipped.push(tc.id); continue; }
+      if (life.signal.aborted || spent >= budget || stopped) { skipped.push(tc.id); continue; }
+      startedIds.add(tc.id);
       console.log(`▶ ${tc.id} (${tc.style})`);
       const r = await runOne(
         { prompt: tc.prompt, testId: tc.id, expectedStyle: tc.style, answers: tc.answers, label },
-        { playtest: playtestOn, looks: !args.includes('--no-looks'), screens: false, keep: args.includes('--keep'), interactive: false, costCap: PER_RUN_CAP },
+        { playtest: playtestOn, looks: !args.includes('--no-looks'), screens: false, keep: args.includes('--keep'), interactive: false, costCap: PER_RUN_CAP, playtestProfile, signal: life.signal },
       );
       spent += r.cost.totalUsd;
       reports.push(r);
       console.log(`■ ${tc.id}: ${r.status}${r.failedStep ? ` @${r.failedStep}` : ''} · first try ${r.firstTry ? 'yes' : 'no'} · $${r.cost.totalUsd.toFixed(2)} · ${(r.times.total / 1000).toFixed(0)} s · spent $${spent.toFixed(2)}`);
       const good = r.status === (playtestOn ? 'playable' : 'compiles');
-      if (!good && stopOnFail && !stopped) {
+      if (!good && stopOnFail && !stopped && !life.signal.aborted) {
         stopped = `${tc.id}: ${r.status}${r.failedStep ? ` @${r.failedStep}` : ''} — ${(r.failure ?? '').split('\n')[0].slice(0, 200)}`;
         console.log(`✋ stopping: ${stopped}\n   no new builds will start; running builds finish (use --keep-going to run everything)`);
       }
@@ -165,18 +258,30 @@ async function genTest(args: string[]) {
   };
   await Promise.all(Array.from({ length: concurrency }, worker));
 
-  const files = writeSummary({ label, reports, extras: extraResults, skipped, stopped, budget, spent, wallMs: Date.now() - t0, playtest: playtestOn, cases: builds.map((b) => ({ id: b.id, style: b.style })) });
-  console.log(`\nsummary → ${files.md}\n          ${files.json}`);
+  flushSummary(life.interrupted() ? 'interrupted by signal' : null);
+  life.setSummaryFlush(null);
+  killAllGroups('SIGKILL');
+  if (life.interrupted()) process.exit(130);
 }
 
 async function main() {
   loadGeneratorEnv(REPO_ROOT);
   requireLlmEnv();
-  const [cmd, ...args] = process.argv.slice(2);
-  if (cmd === 'gen') await gen(args);
-  else if (cmd === 'test') await genTest(args);
-  else { console.error('usage: tsx generator/cli.ts gen|test …'); process.exit(1); }
+  const life = installLifecycleHandlers();
+  try {
+    const [cmd, ...args] = process.argv.slice(2);
+    if (cmd === 'gen') await gen(args, life);
+    else if (cmd === 'test') await genTest(args, life);
+    else { console.error('usage: tsx generator/cli.ts gen|test …'); process.exit(1); }
+  } finally {
+    life.dispose();
+  }
 }
 
-main().catch((e) => { console.error('✗', e instanceof Error ? e.stack ?? e.message : e); process.exit(1); });
-
+if (process.argv[1] && /(?:^|[\\/])cli\.(?:ts|js|mjs)$/.test(process.argv[1])) {
+  main().catch((e) => {
+    killAllGroups('SIGKILL');
+    console.error('✗', e instanceof Error ? e.stack ?? e.message : e);
+    process.exit(1);
+  });
+}

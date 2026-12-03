@@ -15,7 +15,7 @@ import { basename, join } from 'node:path';
 import Anthropic from '@anthropic-ai/sdk';
 import type { z } from 'zod/v4';
 import { CancelledError, CostCapError, type RunContext } from './context';
-import type { ModelRole } from './pricing';
+import type { ModelRole, Usage } from './pricing';
 import { toolSchema } from './schemas';
 
 const ENV = { sonnet: 'TP_MODEL_SONNET', haiku: 'TP_MODEL_HAIKU' } as const;
@@ -113,6 +113,34 @@ function logCall(ctx: RunContext, step: string, body: unknown): void {
 
 export class LlmOutputError extends Error {}
 
+/** Mutable accumulator tracking tokens across Anthropic SSE stream events (survives abort/timeout/drop). */
+export class StreamUsageTracker {
+  readonly usage: Usage = { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
+
+  observe(ev: { type: string; message?: { usage?: Partial<Usage> }; usage?: Partial<Usage> }): void {
+    const merge = (u?: Partial<Usage>) => {
+      if (!u) return;
+      if (typeof u.input_tokens === 'number') this.usage.input_tokens = Math.max(this.usage.input_tokens, u.input_tokens);
+      if (typeof u.output_tokens === 'number') this.usage.output_tokens = Math.max(this.usage.output_tokens, u.output_tokens);
+      if (typeof u.cache_creation_input_tokens === 'number') {
+        this.usage.cache_creation_input_tokens = Math.max(this.usage.cache_creation_input_tokens ?? 0, u.cache_creation_input_tokens);
+      }
+      if (typeof u.cache_read_input_tokens === 'number') {
+        this.usage.cache_read_input_tokens = Math.max(this.usage.cache_read_input_tokens ?? 0, u.cache_read_input_tokens);
+      }
+    };
+    if (ev.type === 'message_start') merge(ev.message?.usage);
+    else if (ev.type === 'message_delta') merge(ev.usage);
+  }
+
+  hasAny(): boolean {
+    return this.usage.input_tokens > 0
+      || this.usage.output_tokens > 0
+      || (this.usage.cache_creation_input_tokens ?? 0) > 0
+      || (this.usage.cache_read_input_tokens ?? 0) > 0;
+  }
+}
+
 /** Run one structured call; returns validated tool input. */
 export async function callStructured<T>(ctx: RunContext, call: StructuredCall<T>): Promise<T> {
   const model = modelId(call.role);
@@ -151,21 +179,36 @@ export async function callStructured<T>(ctx: RunContext, call: StructuredCall<T>
     let connectionTries = 0;
     try {
       for (;;) {
+        const tracker = new StreamUsageTracker();
+        let usageCredited = false;
+        const creditPartial = (ignoreCap: boolean) => {
+          if (usageCredited || !tracker.hasAny()) return;
+          usageCredited = true;
+          ctx.addUsage(call.step, call.role, tracker.usage, { ignoreCap });
+        };
         try {
           ctx.checkCancelled();
           const stream = getClient().messages.stream(request, { signal: ctx.options.signal });
-          // Progress from raw stream events. Never subscribe to 'inputJson': the SDK then parses the partial input on
-          // every delta (its lazy getter), which is wasted work at best and a crash on unvalidated JSON at worst.
+          // Progress & incremental usage from raw stream events. Never subscribe to 'inputJson': the SDK parses
+          // partial JSON on every delta, which wastes CPU and crashes on unvalidated JSON.
           let chars = 0;
-          if (call.onProgress) {
-            stream.on('streamEvent', (ev) => {
-              if (ev.type === 'content_block_delta' && ev.delta.type === 'input_json_delta') { chars += ev.delta.partial_json.length; call.onProgress!(chars); }
-            });
-          }
+          stream.on('streamEvent', (ev) => {
+            tracker.observe(ev as unknown as { type: string; message?: { usage?: Partial<Usage> }; usage?: Partial<Usage> });
+            if (call.onProgress && ev.type === 'content_block_delta' && ev.delta.type === 'input_json_delta') {
+              chars += ev.delta.partial_json.length;
+              call.onProgress!(chars);
+            }
+          });
           message = materializeToolInputs(await stream.finalMessage());
+          usageCredited = true;
           break;
         } catch (err) {
-          if (ctx.options.signal?.aborted || err instanceof Anthropic.APIUserAbortError) throw new CancelledError();
+          const aborted = !!ctx.options.signal?.aborted || err instanceof Anthropic.APIUserAbortError;
+          creditPartial(aborted);
+          if (aborted) {
+            if (tracker.hasAny()) logCall(ctx, call.step, { model, attempt, request: summarizeRequest(request), partialUsage: tracker.usage, error: 'cancelled' });
+            throw new CancelledError();
+          }
           if (forced && err instanceof Anthropic.BadRequestError && /tool_choice/i.test(err.message)) {
             forcedUnsupported.add(model);
             // Outer loop will rebuild with auto tool_choice.
@@ -176,7 +219,7 @@ export async function callStructured<T>(ctx: RunContext, call: StructuredCall<T>
             const delay = Math.min(30_000, 1500 * 2 ** (connectionTries - 1));
             logCall(ctx, call.step, {
               model, attempt, connectionTries, delayMs: delay,
-              request: summarizeRequest(request), error: String(err), retry: 'connection',
+              request: summarizeRequest(request), partialUsage: tracker.hasAny() ? tracker.usage : undefined, error: String(err), retry: 'connection',
             });
             ctx.emit('nodeProgress', { step: call.step, status: 'retry-connection', try: connectionTries, delayMs: delay, error: String(err).slice(0, 160) });
             await sleep(delay, ctx.options.signal);
@@ -186,7 +229,7 @@ export async function callStructured<T>(ctx: RunContext, call: StructuredCall<T>
         }
       }
     } catch (err) {
-      if (ctx.options.signal?.aborted || err instanceof Anthropic.APIUserAbortError) throw new CancelledError();
+      if (err instanceof CancelledError || ctx.options.signal?.aborted || err instanceof Anthropic.APIUserAbortError) throw err instanceof CancelledError ? err : new CancelledError();
       if (forced && err instanceof Anthropic.BadRequestError && /tool_choice/i.test(err.message)) {
         forcedUnsupported.add(model);
         attempt--;

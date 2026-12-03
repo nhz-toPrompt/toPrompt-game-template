@@ -12,6 +12,7 @@
     "check:game": "tsx scripts/check-game.ts",
     "smoke": "tsx scripts/smoke.ts",
     "lock:foundation": "tsx scripts/lock-foundation.ts",
+    "test": "tsx --test scripts/test-stage0.ts",
     "test:camera": "tsx scripts/test-camera.ts",
     "dev:resilient": "node scripts/dev-resilient.mjs",
     "gen:llm-check": "tsx generator/llm-check.ts",

@@ -28,6 +28,8 @@ export interface RunOptions {
   keep: boolean;
   interactive: boolean;
   costCap: number;
+  /** Playtest browser profile: 'normal' (headed GPU) or 'headless' (SwiftShader headless CI). */
+  playtestProfile?: 'normal' | 'headless';
   /** ⑦b looks review + one art-fix round after a passing playtest (default on; needs playtest). */
   looks?: boolean;
   /** Aborting it stops the run: the AI call in flight is cancelled and running subprocesses are killed. */
@@ -63,7 +65,7 @@ export class RunContext {
   }
 
   /** Price a response, add it to the run, emit costUpdate, enforce the per-run cap. */
-  addUsage(step: string, role: ModelRole, u: Usage): number {
+  addUsage(step: string, role: ModelRole, u: Usage, opts?: { ignoreCap?: boolean }): number {
     const usd = priceUsage(role, u);
     const s = (this.byStep[step] ??= { usd: 0, calls: 0, input: 0, output: 0, cacheWrite: 0, cacheRead: 0 });
     s.usd += usd;
@@ -74,7 +76,7 @@ export class RunContext {
     s.cacheRead += u.cache_read_input_tokens ?? 0;
     this.total += usd;
     this.emit('costUpdate', { step, usd, total: this.total });
-    if (this.total > this.options.costCap) throw new CostCapError(this.total, this.options.costCap);
+    if (!opts?.ignoreCap && this.total > this.options.costCap) throw new CostCapError(this.total, this.options.costCap);
     return usd;
   }
 }

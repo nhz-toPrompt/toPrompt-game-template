@@ -1,10 +1,10 @@
 /**
  * Runs one prompt through the steps: ① triage → ② plan → ③ config → ④ code → ⑤ checks ⇄ ⑥ fixer → ⑦ playtest ⇄ ⑥ → ⑧ report.
- * Owns timing, cost and the event log (runs/<id>/events.jsonl). Steps only touch the Workspace; this file
- * flushes it to the run app before checks and playtests.
+ * Owns timing, cost, checkpointing and the event log (runs/<id>/events.jsonl). Steps only touch the Workspace;
+ * this file flushes it to the run app before checks and playtests.
  * LangGraph port: this is the graph — each step is a node, the fix loops are conditional edges.
  */
-import { appendFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { CancelledError, CostCapError, RunContext, type RunOptions } from './context';
 import type { CheckError, GamePlan, LooksScores, TriageResult } from './schemas';
@@ -24,7 +24,7 @@ export const REPO_ROOT = resolve(__dirname, '..');
 const MAX_STATIC_ROUNDS = 3;
 const MAX_RUNTIME_ROUNDS = 2;
 
-export type RunStatus = 'playable' | 'compiles' | 'failed' | 'unsupported' | 'cost_cap' | 'cancelled' | 'error';
+export type RunStatus = 'running' | 'playable' | 'compiles' | 'failed' | 'unsupported' | 'cost_cap' | 'cancelled' | 'error';
 
 export interface RunRequest {
   prompt: string;
@@ -51,7 +51,7 @@ export interface RunReport {
   firstTry: boolean;
   fixerRounds: { static: number; runtime: number };
   /** Fix rounds that made things worse and were undone. */
-  undoneRounds: Array<{ kind: 'static'; round: number; before: number; after: number }>;
+  undoneRounds: Array<{ kind: 'static' | 'runtime'; round: number; before: number; after: number }>;
   errorRulesSeen: Record<string, number>;
   lastErrors: CheckError[];
   lockedRestored: string[];
@@ -70,6 +70,45 @@ export interface RunReport {
   startedAt: string;
 }
 
+export interface RunCheckpoint {
+  id: string;
+  step: string;
+  status: RunStatus;
+  updatedAt: string;
+  fixerRounds: { static: number; runtime: number };
+  costUsd: number;
+  answers?: Record<string, string>;
+}
+
+export function loadCheckpoint(runDir: string): RunCheckpoint | null {
+  const f = join(runDir, 'checkpoint.json');
+  if (!existsSync(f)) return null;
+  try {
+    return JSON.parse(readFileSync(f, 'utf8')) as RunCheckpoint;
+  } catch {
+    return null;
+  }
+}
+
+/** Deterministic runtime failure severity score used by the runtime fixer regression guard. */
+export function runtimeFailureCount(pt: playtest.PlaytestOutput): number {
+  if (pt.passed) return 0;
+  let n = 0;
+  if (!pt.smoke) n += 10;
+  else n += pt.smoke.failedChecks.length + pt.smoke.errors.length;
+  if (pt.replay && !pt.replay.pass) {
+    n += pt.replay.levels.filter((l) => !l.completed).length * 2;
+    if (pt.replay.demo && !pt.replay.demo.completed) n += 2;
+    if (pt.replay.lose && !pt.replay.lose.completed) n += 2;
+    if (pt.replay.alternates) n += pt.replay.alternates.filter((a) => !a.completed).length * 2;
+    if (pt.replay.uiTransitions) {
+      for (const v of Object.values(pt.replay.uiTransitions)) if (v && !v.ok) n += 2;
+    }
+    n += pt.replay.errors.length;
+  }
+  return Math.max(1, n);
+}
+
 function newRunId(testId?: string): string {
   const ts = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '').replace('T', '-');
   const rand = Math.random().toString(36).slice(2, 6);
@@ -84,19 +123,41 @@ export async function runOne(req: RunRequest, options: RunOptions, onEvent?: (e:
   const ws = new Workspace();
   const ctx = new RunContext(id, runDir, join(runDir, 'app'), REPO_ROOT, ws, options);
   const t0 = Date.now();
+  const eventsFile = join(runDir, 'events.jsonl');
   ctx.on((e, p) => {
-    appendFileSync(join(runDir, 'events.jsonl'), JSON.stringify({ t: Date.now() - t0, e, ...p }) + '\n');
+    try { appendFileSync(eventsFile, JSON.stringify({ t: Date.now() - t0, e, ...p }) + '\n'); } catch { /* ignore disk race */ }
     onEvent?.(e, p);
   });
 
   const report: RunReport = {
-    id, testId: req.testId, label: req.label, prompt: req.prompt, status: 'error', failedStep: null, failure: null, firstTry: false,
+    id, testId: req.testId, label: req.label, prompt: req.prompt, status: 'running', failedStep: null, failure: null, firstTry: false,
     fixerRounds: { static: 0, runtime: 0 }, undoneRounds: [], errorRulesSeen: {}, lastErrors: [], lockedRestored: [],
     cost: { totalUsd: 0, byStep: {} }, times: { t_startScreen: null, t_playable: null, total: 0 },
     triage: null, plan: null, choices: [], playtest: null, looks: null, startedAt: new Date().toISOString(),
   };
   const seen = (errs: CheckError[]) => { for (const e of errs) report.errorRulesSeen[e.rule] = (report.errorRulesSeen[e.rule] ?? 0) + 1; };
   let current = 'triage';
+  let savedAnswers: Record<string, string> | undefined;
+  let finalized = false;
+
+  const flushMetadata = () => {
+    report.cost = { totalUsd: ctx.total, byStep: ctx.byStep };
+    report.times.total = Date.now() - t0;
+    try {
+      writeFileSync(join(runDir, 'report.json'), JSON.stringify(report, null, 2) + '\n');
+      const cp: RunCheckpoint = {
+        id,
+        step: current,
+        status: report.status,
+        updatedAt: new Date().toISOString(),
+        fixerRounds: { ...report.fixerRounds },
+        costUsd: ctx.total,
+        ...(savedAnswers ? { answers: savedAnswers } : {}),
+      };
+      writeFileSync(join(runDir, 'checkpoint.json'), JSON.stringify(cp, null, 2) + '\n');
+    } catch { /* ignore */ }
+  };
+  flushMetadata();
 
   /** R16 plan↔levels consistency (never rewrite the plan to match bad code). */
   const planConsistencyErrors = (gp: GamePlan): CheckError[] =>
@@ -132,6 +193,7 @@ export async function runOne(req: RunRequest, options: RunOptions, onEvent?: (e:
     ctx.emit('nodeProgress', { step: 'checks', status: 'detail', ok: c.ok, errors: c.errors.slice(0, 40), warnings: c.warnings.slice(0, 20), restored: c.restored });
     return c;
   };
+
   /** Static fix rounds until checks pass or the budget (shared by the whole run) is used up.
    *  A round that leaves MORE errors than it started with is undone (files put back) before the next round. */
   const fixStatic = async (gp: GamePlan, c: checks.ChecksOutput) => {
@@ -180,6 +242,8 @@ export async function runOne(req: RunRequest, options: RunOptions, onEvent?: (e:
     }
     const given = tri.questions.length && req.ask ? await req.ask(tri) : (req.answers ?? {});
     const answers = triage.resolveAnswers(tri, given);
+    savedAnswers = answers;
+    flushMetadata();
 
     // ② Plan
     ctx.checkCancelled();
@@ -190,6 +254,7 @@ export async function runOne(req: RunRequest, options: RunOptions, onEvent?: (e:
     report.plan = { title: gp.config.title, style: gp.config.style, levels: gp.config.levels, files: gp.files.length, solutionsRequired: gp.solutionsRequired };
     report.choices = gp.choices;
     ctx.emit('nodeProgress', { step: 'plan', status: 'detail', title: gp.config.title, tagline: gp.config.tagline, style: gp.config.style, orientation: gp.config.orientation, levels: gp.config.levels, coreLoop: gp.design.coreLoop, files: gp.files.map((f) => f.path), choices: gp.choices, answers });
+    flushMetadata();
 
     // ③ Config → start screen
     ctx.checkCancelled();
@@ -197,17 +262,20 @@ export async function runOne(req: RunRequest, options: RunOptions, onEvent?: (e:
     ctx.emit('stage', { name: 'config' });
     await config.step({ plan: gp }, ctx);
     report.times.t_startScreen = Date.now() - t0;
+    flushMetadata();
 
     // ④ Code
     ctx.checkCancelled();
     current = 'code';
     ctx.emit('stage', { name: 'code' });
     await code.step({ plan: gp }, ctx);
+    flushMetadata();
 
     // ⑤ Checks (+ deterministic solutions + R16 plan consistency) ⇄ ⑥ static fixer
     current = 'checks';
     ctx.emit('stage', { name: 'checks' });
     let c = await fixStatic(gp, await runChecks(gp));
+    flushMetadata();
     if (!c.ok) return fail('checks', `${c.errors.length} check error(s) after ${report.fixerRounds.static} fix round(s)`);
     if (!options.playtest) {
       report.status = 'compiles';
@@ -215,25 +283,50 @@ export async function runOne(req: RunRequest, options: RunOptions, onEvent?: (e:
       return finish();
     }
 
-    // ⑦ Playtest ⇄ ⑥ runtime fixer (regen solutions after any level edits)
+    // ⑦ Playtest ⇄ ⑥ runtime fixer (with snapshot/rollback regression guard)
     current = 'playtest';
     ctx.emit('stage', { name: 'playtest' });
     let pt = await playtest.step({ plan: gp, round: 0 }, ctx);
+    let undoneRuntime: fixer.FixInput['undone'];
     while (!pt.passed && report.fixerRounds.runtime < MAX_RUNTIME_ROUNDS) {
       seen(runtimeCauses(pt));
       ctx.checkCancelled();
       current = 'fixer';
       report.fixerRounds.runtime++;
-      const fixOut = await fixer.step({ kind: 'runtime', round: report.fixerRounds.runtime, plan: gp, errors: runtimeCauses(pt), runtimeReport: pt.report }, ctx);
+      const round = report.fixerRounds.runtime;
+      const snap = ws.snapshot();
+      const beforePt = pt;
+      const beforeCount = runtimeFailureCount(beforePt);
+      const fixOut = await fixer.step({ kind: 'runtime', round, plan: gp, errors: runtimeCauses(pt), runtimeReport: pt.report, undone: undoneRuntime }, ctx);
       const editedSolutionsOnly = fixOut.written.includes('data/solutions.ts')
         && !fixOut.written.includes('data/levels.ts')
         && !fixOut.written.includes('data/tuning.ts')
         && !fixOut.written.includes('entities/Board.ts');
       current = 'checks';
       c = await fixStatic(gp, await runChecks(gp, { skipSolutionsRegen: editedSolutionsOnly }));
-      if (!c.ok) return fail('checks', `${c.errors.length} check error(s) after a runtime fix`);
+      if (!c.ok) {
+        const afterErrs = beforeCount + c.errors.length;
+        const files = ws.restore(snap, `undo-fix-runtime-${round}`);
+        report.undoneRounds.push({ kind: 'runtime', round, before: beforeCount, after: afterErrs });
+        ctx.emit('nodeProgress', { step: 'fixer', status: 'undone', kind: 'runtime', round, before: beforeCount, after: afterErrs, files });
+        ws.flush(ctx.appDir);
+        undoneRuntime = { round, before: beforeCount, after: afterErrs, files: fixOut.written };
+        pt = beforePt;
+        continue;
+      }
       current = 'playtest';
-      pt = await playtest.step({ plan: gp, round: report.fixerRounds.runtime }, ctx);
+      pt = await playtest.step({ plan: gp, round }, ctx);
+      const afterCount = runtimeFailureCount(pt);
+      if (!pt.passed && afterCount > beforeCount) {
+        const files = ws.restore(snap, `undo-fix-runtime-${round}`);
+        report.undoneRounds.push({ kind: 'runtime', round, before: beforeCount, after: afterCount });
+        ctx.emit('nodeProgress', { step: 'fixer', status: 'undone', kind: 'runtime', round, before: beforeCount, after: afterCount, files });
+        ws.flush(ctx.appDir);
+        undoneRuntime = { round, before: beforeCount, after: afterCount, files: fixOut.written };
+        pt = beforePt;
+      } else {
+        undoneRuntime = undefined;
+      }
     }
     report.playtest = { passed: pt.passed, smoke: pt.smoke, replay: pt.replay, rounds: report.fixerRounds.runtime + 1 };
     if (!pt.passed) {
@@ -244,6 +337,7 @@ export async function runOne(req: RunRequest, options: RunOptions, onEvent?: (e:
     report.status = 'playable';
     report.times.t_playable = Date.now() - t0;
     report.firstTry = report.fixerRounds.static === 0 && report.fixerRounds.runtime === 0;
+    flushMetadata();
 
     // ⑦b Looks: review the screenshots; one art-fix round, kept only if the game still passes every playtest and
     // the second review scores at least as high. The playable verdict above always stands: an undone fix puts back
@@ -269,6 +363,14 @@ export async function runOne(req: RunRequest, options: RunOptions, onEvent?: (e:
       report.failure = (e as Error).message?.slice(0, 2000) ?? String(e);
     }
     return finish();
+  } finally {
+    if (!finalized) {
+      if (report.status === 'running') {
+        report.status = options.signal?.aborted ? 'cancelled' : 'error';
+        report.failedStep = current;
+      }
+      finish();
+    }
   }
 
   /** Never turns a playable run into a failure: on any error or Stop the verified files are put back. */
@@ -326,13 +428,13 @@ export async function runOne(req: RunRequest, options: RunOptions, onEvent?: (e:
   }
 
   function finish(): RunReport {
-    report.cost = { totalUsd: ctx.total, byStep: ctx.byStep };
-    report.times.total = Date.now() - t0;
-    writeFileSync(join(runDir, 'report.json'), JSON.stringify(report, null, 2) + '\n');
+    if (finalized) return report;
+    finalized = true;
+    flushMetadata();
     if (!options.keep) {
       // Keep source and logs; drop the heavy, re-creatable parts.
-      rmSync(join(ctx.appDir, 'node_modules'), { recursive: true, force: true });
-      rmSync(join(ctx.appDir, '.next'), { recursive: true, force: true });
+      try { rmSync(join(ctx.appDir, 'node_modules'), { recursive: true, force: true }); } catch { /* ignore */ }
+      try { rmSync(join(ctx.appDir, '.next'), { recursive: true, force: true }); } catch { /* ignore */ }
     }
     ctx.emit('stage', { name: 'done', status: report.status });
     return report;
@@ -351,6 +453,12 @@ export function runtimeCauses(pt: playtest.PlaytestOutput): CheckError[] {
     for (const l of pt.replay.levels.filter((x) => !x.completed)) out.push({ file: '(replay)', line: 0, rule: 'REPLAY:not-completed', message: `level ${l.level}: ${l.reasons.join(' | ').slice(0, 160)}` });
     if (pt.replay.demo && !pt.replay.demo.completed) out.push({ file: '(replay)', line: 0, rule: 'REPLAY:demo-failed', message: `demo: ${pt.replay.demo.reasons[pt.replay.demo.reasons.length - 1]?.slice(0, 160) ?? ''}` });
     if (pt.replay.lose && !pt.replay.lose.completed) out.push({ file: '(replay)', line: 0, rule: 'REPLAY:cannot-lose', message: `lose: ${pt.replay.lose.reasons[pt.replay.lose.reasons.length - 1]?.slice(0, 160) ?? ''}` });
+    for (const a of (pt.replay.alternates ?? []).filter((x) => !x.completed)) {
+      out.push({ file: '(replay)', line: 0, rule: 'REPLAY:alternate-failed', message: `${a.label}: ${a.reasons[a.reasons.length - 1]?.slice(0, 160) ?? ''}` });
+    }
+    for (const [k, v] of Object.entries(pt.replay.uiTransitions ?? {})) {
+      if (v && !v.ok) out.push({ file: '(replay)', line: 0, rule: `REPLAY:ui-${k}`, message: v.reason?.slice(0, 160) ?? k });
+    }
     for (const e of pt.replay.errors.slice(0, 2)) out.push({ file: '(replay)', line: 0, rule: 'REPLAY:error', message: e.slice(0, 200) });
   }
   return out;
