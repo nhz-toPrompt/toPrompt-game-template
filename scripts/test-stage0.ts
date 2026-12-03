@@ -15,6 +15,9 @@ import { loadCheckpoint, runtimeFailureCount } from '../generator/run';
 import type { GamePlan, TriageResult } from '../generator/schemas';
 import { isCrateTargetPuzzlePlan, solveSokobanPlanGrid, validatePlanSokobanBoards } from '../generator/sokoban-solver';
 import { validatePlan } from '../generator/steps/plan';
+import { parseTsc } from '../generator/steps/checks';
+import { prepareApp } from '../generator/steps/config';
+import { hint } from '../generator/steps/fixer';
 import { writeSummary } from '../generator/summary';
 import { Workspace } from '../generator/workspace';
 import {
@@ -441,4 +444,28 @@ export class GameScene extends BaseScene {
   } finally {
     rmSync(tmpApp, { recursive: true, force: true });
   }
+});
+
+// ── Priority 7A: prepareApp & parseTsc multi-line diagnostics ───────────────
+
+test('Priority 7A: prepareApp omits generator tests and parseTsc preserves multi-line details', () => {
+  const tmpApp = mkdtempSync(join(tmpdir(), 'stage0-prep-'));
+  try {
+    prepareApp(ROOT, tmpApp);
+    assert.equal(existsSync(join(tmpApp, 'scripts/test-stage0.ts')), false, 'test-stage0.ts must not be copied into run app');
+    assert.equal(existsSync(join(tmpApp, 'generator')), false, 'generator/ must not be copied into run app');
+    assert.equal(existsSync(join(tmpApp, 'scripts/check-game.ts')), true, 'check-game.ts must remain in run app');
+    assert.equal(existsSync(join(tmpApp, 'scripts/test-camera.ts')), true, 'test-camera.ts must remain in run app');
+  } finally {
+    rmSync(tmpApp, { recursive: true, force: true });
+  }
+
+  const parsed = parseTsc([
+    "src/game/entities/Laser.ts(11,14): error TS2415: Class 'Laser' incorrectly extends base class 'Sprite'.",
+    "  Property 'originX' is private in type 'Laser' but not in type 'Sprite'.",
+    "src/game/scenes/GameScene.ts(42,3): error TS2304: Cannot find name 'foo'.",
+  ].join('\n'));
+  assert.equal(parsed.length, 2);
+  assert.match(parsed[0].message, /Property 'originX' is private/);
+  assert.match(hint(parsed[0]), /originX|base class/);
 });

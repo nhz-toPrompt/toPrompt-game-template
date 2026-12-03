@@ -80,6 +80,7 @@ export function hint(e: CheckError): string {
   if (/\bRng\b/.test(e.message)) return 'use the foundation type: `import type { Rng } from \'@/game/core/rng\'` and pass this.rng; delete any locally declared Rng type';
   if (/^R\d+$/.test(e.rule)) return `see rule ${e.rule} in GAME_TEMPLATE_RULES.md (§11 hard rules); the message above names the fix`;
   if (e.rule === 'TS2307') return 'the import path does not exist: import an existing file or write it';
+  if (e.rule === 'TS2415') return 'subclass member conflicts with the Phaser base class (e.g. Sprite already defines originX/originY/width/height — rename your private field or match the base method signature)';
   if (e.rule === 'TS2339' || e.rule === 'TS2551') return 'that property/method does not exist on the type: use the real API from the rules document or the imported file';
   if (e.rule === 'TS2304') return 'the name is not defined or not imported';
   return 'TypeScript compiler error';

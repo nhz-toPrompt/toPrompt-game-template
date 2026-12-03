@@ -24,7 +24,15 @@ export function prepareApp(repoRoot: string, appDir: string): void {
     if (EXCLUDE_TOP.has(name) || name.startsWith('.env') || name.endsWith('-tmp.mjs')) continue;
     cpSync(join(repoRoot, name), join(appDir, name), {
       recursive: true,
-      filter: (src) => !relative(repoRoot, src).split(sep).includes('node_modules'),
+      filter: (src) => {
+        const rel = relative(repoRoot, src);
+        if (!rel) return true;
+        const segs = rel.split(sep);
+        if (segs.includes('node_modules')) return false;
+        // Repo-level generator unit tests import ../generator/*, which is excluded from run apps.
+        if (segs.length === 2 && segs[0] === 'scripts' && segs[1] === 'test-stage0.ts') return false;
+        return true;
+      },
     });
   }
   for (const d of EDITABLE_DIRS) rmSync(join(appDir, 'src/game', d), { recursive: true, force: true });

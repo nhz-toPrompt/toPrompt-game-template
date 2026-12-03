@@ -32,12 +32,19 @@ export function restoreLockedFiles(repoRoot: string, appDir: string): string[] {
   return restored;
 }
 
-/** `src/game/x.ts(12,5): error TS2304: Cannot find name 'foo'.` */
+/** `src/game/x.ts(12,5): error TS2304: Cannot find name 'foo'.` (preserving indented detail lines). */
 export function parseTsc(out: string): CheckError[] {
   const errs: CheckError[] = [];
-  const re = /^(.+?)\((\d+),(\d+)\): error (TS\d+): (.+)$/gm;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(out))) errs.push({ file: m[1].trim(), line: Number(m[2]), rule: m[4], message: m[5].trim() });
+  const re = /^(.+?)\((\d+),(\d+)\): error (TS\d+): (.+)$/;
+  for (const rawLine of out.split(/\r?\n/)) {
+    const m = re.exec(rawLine);
+    if (m) {
+      errs.push({ file: m[1].trim(), line: Number(m[2]), rule: m[4], message: m[5].trim() });
+    } else if (errs.length > 0 && /^\s+\S/.test(rawLine)) {
+      const prev = errs[errs.length - 1];
+      if (prev.message.length < 500) prev.message += ' ' + rawLine.trim();
+    }
+  }
   return errs;
 }
 
