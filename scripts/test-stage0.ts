@@ -12,7 +12,7 @@ import ts from 'typescript';
 import { RunContext } from '../generator/context';
 import { StreamUsageTracker } from '../generator/llm';
 import { loadCheckpoint, runtimeFailureCount } from '../generator/run';
-import type { GamePlan, TriageResult } from '../generator/schemas';
+import { PlanConfig, type GamePlan, type TriageResult } from '../generator/schemas';
 import { isCrateTargetPuzzlePlan, solveSokobanPlanGrid, validatePlanSokobanBoards } from '../generator/sokoban-solver';
 import {
   extractGridsDetailed,
@@ -741,4 +741,69 @@ test('Priority 7B: non-char-grid games (platformer, match-3, wave shooter, story
   assert.equal(isTileStepPlan(icePlan), true);
   assert.equal(planNeedsCharGrid(icePlan), true);
   assert.ok(validatePlanAgainstLevels(icePlan, 'export const LEVELS = [];').some((i) => i.rule === 'R16'));
+});
+
+test('Matter physics safety: PlanConfig rejects Arcade-scale gravityY and check-game catches R9/R18', () => {
+  const baseCfg = {
+    id: 'matter-check',
+    title: 'Matter Check',
+    tagline: 'Test',
+    style: 'physics' as const,
+    orientation: 'landscape' as const,
+    pixelArt: false,
+    controls: { scheme: 'pointer' as const, hint: 'Drag', touchHint: 'Drag' },
+    hud: [{ key: 'score', label: 'Score', format: 'number' as const }],
+    startScene: 'Play',
+    levels: 1,
+    theme: { background: '#112233', primary: '#ffffff', accent: '#ff0000', text: '#ffffff', font: 'rounded' as const },
+    features: { localLeaderboard: false, dailyChallenge: false },
+    addons: [],
+  };
+  assert.equal(PlanConfig.safeParse({ ...baseCfg, physics: { engine: 'matter', gravityY: 1400 } }).success, false);
+  assert.equal(PlanConfig.safeParse({ ...baseCfg, physics: { engine: 'matter', gravityY: 1 } }).success, true);
+
+  // Verify check-game catches both R9 (matter gravityY > 10) and R18 (born-static + setStatic(false))
+  const tmp = mkdtempSync(join(tmpdir(), 'matter-check-'));
+  try {
+    execFileSync(TSX_BIN, ['-e', `
+      import { cpSync, mkdirSync } from 'node:fs';
+      import { join } from 'node:path';
+      mkdirSync(join(${JSON.stringify(tmp)}, 'src/game/scenes'), { recursive: true });
+      mkdirSync(join(${JSON.stringify(tmp)}, 'src/game/data'), { recursive: true });
+      cpSync(${JSON.stringify(join(ROOT, 'scripts'))}, join(${JSON.stringify(tmp)}, 'scripts'), { recursive: true });
+      cpSync(${JSON.stringify(join(ROOT, 'src/game/core'))}, join(${JSON.stringify(tmp)}, 'src/game/core'), { recursive: true });
+      cpSync(${JSON.stringify(join(ROOT, 'src/app'))}, join(${JSON.stringify(tmp)}, 'src/app'), { recursive: true });
+      cpSync(${JSON.stringify(join(ROOT, 'src/components'))}, join(${JSON.stringify(tmp)}, 'src/components'), { recursive: true });
+      cpSync(${JSON.stringify(join(ROOT, 'tsconfig.json'))}, join(${JSON.stringify(tmp)}, 'tsconfig.json'));
+      cpSync(${JSON.stringify(join(ROOT, 'foundation.lock.json'))}, join(${JSON.stringify(tmp)}, 'foundation.lock.json'));
+    `]);
+    symlinkSync(join(ROOT, 'node_modules'), join(tmp, 'node_modules'));
+    writeFileSync(join(tmp, 'src/game/game.config.ts'), `import { defineGame } from '@/game/core/configSchema';
+export const gameConfig = defineGame({ id: 'm-sim', title: 'M', tagline: 'M', style: 'physics', orientation: 'landscape', pixelArt: false, physics: { engine: 'matter', gravityY: 1400 }, controls: { scheme: 'pointer', hint: 'a', touchHint: 'b' }, hud: [{ key: 'score', label: 'Score', format: 'number' }], startScene: 'Play', levels: 1, theme: { background: '#000', primary: '#fff', accent: '#f00', text: '#fff', font: 'sans' }, features: { localLeaderboard: false, dailyChallenge: false }, addons: [] });`);
+    writeFileSync(join(tmp, 'src/game/data/tuning.ts'), `export const TUNING = { gravity: 1 } as const;`);
+    writeFileSync(join(tmp, 'src/game/data/solutions.ts'), `export const solutions = { 1: [{ at: 100, pointer: { x: 100, y: 100, kind: 'down' as const } }, { at: 140, pointer: { x: 100, y: 100, kind: 'up' as const } }] };`);
+    writeFileSync(join(tmp, 'src/game/scenes/BootScene.ts'), `import { BaseScene } from '@/game/core/BaseScene';
+export class BootScene extends BaseScene { constructor() { super('Boot'); } protected onCreate() {} }`);
+    writeFileSync(join(tmp, 'src/game/scenes/PlayScene.ts'), `import { BaseScene } from '@/game/core/BaseScene';
+import { TUNING } from '../data/tuning';
+export class PlayScene extends BaseScene {
+  constructor() { super('Play'); }
+  protected onCreate() {
+    void TUNING;
+    const s = this.matter.add.image(100, 100, 'rock', undefined, { isStatic: true });
+    s.setStatic(false);
+    this.stat('score', 0);
+    this.gameOver({ score: 0, won: true });
+  }
+}`);
+    writeFileSync(join(tmp, 'src/game/scenes/index.ts'), `import { BootScene } from './BootScene';
+import { PlayScene } from './PlayScene';
+export const scenes = [BootScene, PlayScene];`);
+    const r = spawnSync(join(ROOT, 'node_modules/.bin/tsx'), [join(tmp, 'scripts/check-game.ts'), '--no-typecheck', '--json'], { cwd: tmp, encoding: 'utf8' });
+    const parsed = JSON.parse((r.stdout || '').trim()) as { issues: Array<{ rule: string; msg: string }> };
+    assert.ok(parsed.issues.some((i) => i.rule === 'R9' && /gravityY/i.test(i.msg)), `expected R9 gravityY error, got ${JSON.stringify(parsed.issues)}`);
+    assert.ok(parsed.issues.some((i) => i.rule === 'R18' && /isStatic/i.test(i.msg)), `expected R18 born-static error, got ${JSON.stringify(parsed.issues)}`);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 });

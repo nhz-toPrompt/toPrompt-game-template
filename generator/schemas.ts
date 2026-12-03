@@ -42,7 +42,10 @@ export const PlanConfig = z.object({
   pixelArt: z.boolean(),
   physics: z.union([
     z.object({ engine: z.literal('arcade'), gravityY: z.number() }),
-    z.object({ engine: z.literal('matter'), gravityY: z.number() }),
+    z.object({
+      engine: z.literal('matter'),
+      gravityY: z.number().min(-5).max(5).describe('Matter gravity scale (~1 = Earth gravity, typical 0.5–2.5; NEVER Arcade px/s² values like 1000)'),
+    }),
     z.object({ engine: z.literal('none') }),
   ]),
   controls: z.object({

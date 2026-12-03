@@ -57,11 +57,16 @@ async function main() {
   const levels = get('--levels')?.split(',').map(Number) ?? Object.keys(solutions).map(Number).sort((x, y) => x - y);
   const attempts = Number(get('--attempts') ?? (gameConfig.style === 'physics' ? 3 : 1));
   const headed = a.includes('--headed');
-  const profile = headed ? 'normal' : resolvePlaytestProfile(get('--profile'));
+  const explicitProfile = get('--profile');
+  const profile = headed
+    ? 'normal'
+    : explicitProfile !== undefined || process.env.TP_PLAYTEST_PROFILE !== undefined
+      ? resolvePlaytestProfile(explicitProfile)
+      : 'headless';
 
   const dev = get('--url') ? null : await startDev(['/']);
   const url = get('--url') ?? dev!.url;
-  const browser = await launchPlaywrightBrowser(headed ? 'normal' : profile === 'headless' ? 'headless' : 'headless', headed);
+  const browser = await launchPlaywrightBrowser(profile, headed);
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
     page.on('pageerror', (e) => {

@@ -23,6 +23,8 @@
  *      (steps that raise a numeric HUD stat) and `lose`; a game whose HUD shows lives exports a non-null `lose`
  *      (steps that end in a lost game over). The playtest replays both.
  *  R17 every texture key referenced in scenes/entities is created in art/ or Boot (no __MISSING sprites).
+ *  R18 Matter.js physics safety: no born-static image/sprite (`matter.add.image/sprite(..., { isStatic: true })`)
+ *      in a file that also calls `setStatic(..., false)` (Matter cannot un-static a body born static).
  *  R13 no size/position APIs that return canvas px at renderScale 2 (measured with /dev-harness/camera):
  *      camera x/y/width/height/centerX/centerY, scale.width/height/gameSize/baseSize/displayScale,
  *      game.config.width/height, game.canvas.width/height, sys.canvas.*, renderer.width/height
@@ -173,7 +175,29 @@ function checkFile(file: string) {
     if (/^@\/lib\/(db|auth)(\.ts)?$/.test(imp.spec)) err('R3', file, imp.line, `game code must not import ${imp.spec}`);
   }
 
+  // R18: Matter.js born-static body that is later un-static'd via setStatic(..., false)
+  const bornStaticMatterLines: number[] = [];
+  let hasMatterUnstatic = false;
+
   visit(sf, (n) => {
+    if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression)) {
+      const fnName = n.expression.name.text;
+      const exprText = n.expression.getText(sf);
+      if (/\bmatter\.add\.(image|sprite|gameObject)$/.test(exprText)) {
+        for (const arg of n.arguments) {
+          if (ts.isObjectLiteralExpression(arg)) {
+            const prop = arg.properties.find(
+              (p) => ts.isPropertyAssignment(p) && p.name.getText(sf) === 'isStatic' && p.initializer.kind === ts.SyntaxKind.TrueKeyword,
+            );
+            if (prop) bornStaticMatterLines.push(lineOf(sf, prop.getStart()));
+          }
+        }
+      }
+      if (fnName === 'setStatic') {
+        const lastArg = n.arguments[n.arguments.length - 1];
+        if (lastArg && lastArg.kind === ts.SyntaxKind.FalseKeyword) hasMatterUnstatic = true;
+      }
+    }
     // R3 network
     if (ts.isIdentifier(n) && (n.text === 'XMLHttpRequest' || n.text === 'WebSocket' || n.text === 'EventSource')) {
       err('R3', file, lineOf(sf, n.getStart()), `${n.text} is not allowed in game code (online add-ons come through core)`);
@@ -213,6 +237,11 @@ function checkFile(file: string) {
       });
     }
   });
+  if (hasMatterUnstatic) {
+    for (const ln of bornStaticMatterLines) {
+      err('R18', file, ln, 'matter.add.image/sprite created with isStatic: true in a file that calls setStatic(..., false) — Matter.js cannot un-static a body born static; create it dynamic and call .setStatic(true) afterwards');
+    }
+  }
 }
 
 // ── scene rules (R4, R5, R8) ─────────────────────────────────────────────────
@@ -290,7 +319,7 @@ async function checkRoot(root: string) {
 
   // R9: config validation (import it)
   const cfgFile = join(root, 'game.config.ts');
-  type Cfg = { style?: string; startScene: string; hud: Array<{ key: string; label?: string; format?: string }>; levels: number };
+  type Cfg = { style?: string; startScene: string; physics?: { engine?: string; gravityY?: number }; hud: Array<{ key: string; label?: string; format?: string }>; levels: number };
   let cfg = null as Cfg | null;
   if (!existsSync(cfgFile)) err('R9', cfgFile, 1, 'game.config.ts is missing');
   else {
@@ -298,6 +327,9 @@ async function checkRoot(root: string) {
       const mod = await import(pathToFileURL(cfgFile).href);
       cfg = (mod.gameConfig ?? mod.default?.gameConfig ?? null) as Cfg | null;
       if (!cfg) err('R9', cfgFile, 1, 'game.config.ts must `export const gameConfig = defineGame({...})`');
+      else if (cfg.physics?.engine === 'matter' && typeof cfg.physics.gravityY === 'number' && Math.abs(cfg.physics.gravityY) > 10) {
+        err('R9', cfgFile, 1, `matter physics.gravityY is ${cfg.physics.gravityY} — Matter gravity is a dimensionless scale (~1, typical 0.5–2.5), not Arcade px/s²`);
+      }
     } catch (e) {
       const m = (e as Error).message.split('\n')[0];
       err('R9', cfgFile, 1, m.startsWith('[game.config]') ? m : `could not evaluate game.config.ts: ${m}`);

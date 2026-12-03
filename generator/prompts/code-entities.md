@@ -9,6 +9,7 @@ Turn-based puzzles: the rules class (for example entities/Board.ts) is plain Typ
 - Entities receive the scene in their constructor and create their game objects there (never per frame).
 - Their per-frame methods only move and check things; no allocation.
 - Read numbers from TUNING and texture keys from the art files already written.
+- Matter.js throwable/slingshot bodies: create the body dynamic (never `isStatic: true` in `matter.add.image/sprite` options), then freeze it with `body.setStatic(true)` while held and unfreeze with `body.setStatic(false)` + `setVelocity(vx, vy)` on release (Matter cannot un-static a body born static).
 
 Write only entities/ files in this call.
 ---USER---

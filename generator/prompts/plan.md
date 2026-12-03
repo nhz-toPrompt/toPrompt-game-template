@@ -14,7 +14,7 @@ Art direction (design.art) — the programmer draws exactly what you write here,
 
 Config rules (config is turned into game.config.ts by code, exactly as you give it):
 - id: lowercase letters, digits and dashes. title short and catchy; tagline one sentence.
-- style: the triaged style. physics engine: "matter" for physics style; "arcade" for action games that need gravity or collisions; "none" when movement is hand-written (grid, pointer, story, simple shooters can still use arcade for overlaps).
+- style: the triaged style. physics engine: "matter" for physics style; "arcade" for action games that need gravity or collisions; "none" when movement is hand-written (grid, pointer, story, simple shooters can still use arcade for overlaps). For `matter`, `gravityY` is a dimensionless gravity scale around `1` (typical `0.5`–`2.5`, default `1`) — NEVER use Arcade px/s² values like `800`–`1400` (those apply 1000× gravity and crush/explode stacks immediately).
 - orientation: landscape (1280×720) or portrait (720×1280), whichever fits the play.
 - controls.scheme must match how the game is played: dpad / dpad+1 / dpad+2 for keyboard-and-d-pad games, pointer for tapping/dragging, swipe for grid games played with arrows or swipes, none for story games. hint describes the keyboard/mouse controls; touchHint the touch controls ("Tap …", "Swipe …").
 - hud: 1 to 4 items. Every hud key must be updated by the game with this.stat(key, value). Use format "hearts" or "bar" only with max.
