@@ -461,23 +461,50 @@ async function checkRoot(root: string) {
       }
     });
     const isHurtMethodName = (name: string) => /^(on.*(hit|damage|hurt|contact).*player|.*player.*(hit|damage|hurt|contact)|damagePlayer|applyPlayerHit|hurtPlayer)$/i.test(name);
-    const stmtHasPlayerDamage = (st: ts.Statement): boolean => {
+    const visitStmtShallow = (rootNode: ts.Node, fn: (n: ts.Node) => void) => {
+      const walkNode = (n: ts.Node) => {
+        if (n !== rootNode && (ts.isFunctionExpression(n) || ts.isArrowFunction(n) || ts.isFunctionDeclaration(n) || ts.isMethodDeclaration(n) || ts.isBlock(n))) return;
+        if (n !== rootNode && (ts.isIfStatement(n) || ts.isForStatement(n) || ts.isForOfStatement(n) || ts.isForInStatement(n) || ts.isWhileStatement(n) || ts.isDoStatement(n))) return;
+        fn(n);
+        if (ts.isIfStatement(n)) {
+          walkNode(n.expression);
+          return;
+        }
+        ts.forEachChild(n, walkNode);
+      };
+      walkNode(rootNode);
+    };
+    const exprHasPlayerDamage = (node: ts.Node): boolean => {
       let hit = false;
-      visitShallow(st, (n) => {
+      visitStmtShallow(node, (n) => {
         if (hit) return;
         if (ts.isCallExpression(n)) {
           const fn = n.expression.getText(sf);
-          if (/\b(player\.(takeDamage|hurt)|damage|takeDamage|applyPlayerHit)\b/.test(fn)) hit = true;
+          if (
+            /\b(player|hero|astronaut|ship)\.(takeDamage|hurt|damage)\b/i.test(fn)
+            || /^(this\.)?(takeDamage|hurtPlayer|damagePlayer|applyPlayerHit|onPlayerHit)$/i.test(fn)
+          ) hit = true;
         }
         if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.MinusEqualsToken && /\b(hearts?|lives?|hp|health)\b/i.test(n.left.getText(sf))) hit = true;
         if ((ts.isPostfixUnaryExpression(n) || ts.isPrefixUnaryExpression(n)) && n.operator === ts.SyntaxKind.MinusMinusToken && /\b(hearts?|lives?|hp|health)\b/i.test(n.operand.getText(sf))) hit = true;
       });
       return hit;
     };
+    const hasEarlyExit = (s: ts.Statement): boolean => {
+      let exits = false;
+      visitShallow(s, (n) => { if (ts.isReturnStatement(n) || ts.isThrowStatement(n)) exits = true; });
+      return exits;
+    };
     const checkBlock = (stmts: readonly ts.Statement[], inHurtMethod: boolean) => {
       let sawDamage = inHurtMethod;
       for (const st of stmts) {
-        if (stmtHasPlayerDamage(st)) sawDamage = true;
+        if (ts.isIfStatement(st) && exprHasPlayerDamage(st.expression)) {
+          if (ts.isBlock(st.thenStatement)) checkBlock(st.thenStatement.statements, true);
+          else checkBlock([st.thenStatement], true);
+          if (hasEarlyExit(st.thenStatement)) sawDamage = true;
+        } else if (exprHasPlayerDamage(st)) {
+          sawDamage = true;
+        }
         if (!sawDamage) continue;
         // Look for direct score gain or calling a score-awarding helper (e.g. killDrone) in the hurt flow.
         let gamed: string | null = null;

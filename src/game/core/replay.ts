@@ -119,11 +119,11 @@ function describeScene(
 }
 
 const HEALTH_STAT = /^(health|hearts?|lives?|hp|shields?)$/i;
-const WALL_OR_BG_TEX = /(^|[-_])(wall|floor|tile|tiles|bg|sky|star|stars|nebula|far|mid|ground|parallax|backdrop|space[-_]?bg)/i;
-const ENEMY_TEX = /(alien|enemy|crawler|spitter|slime|bat|goblin|guard|drone|turret|boss|monster|zombie|bot|hazard)/i;
+const WALL_OR_BG_TEX = /(^|[-_])(wall|floor|tile|tiles|bg|sky|star|stars|nebula|far|mid|ground|parallax|backdrop|space[-_]?bg|flora|mountain|mountains|silhouette|planet|horizon|cloud|clouds|mist|fog|haze|canopy)/i;
+const ENEMY_TEX = /(alien|enemy|crawler|floater|spitter|slime|bat|goblin|guard|drone|turret|boss|monster|zombie|bot|hazard|stalker|beetle|wasp|bug|robot|sentinel|probe|orbiter|viper)/i;
 const HOSTILE_PROJ_TEX = /(acid|alien[-_]?bullet|enemy[-_]?bullet|enemy[-_]?shot|spit|poison|venom|fireball|dark[-_]?orb|projectile)/i;
 const PLAYER_PROJ_TEX = /^(player[-_]?bullet|bullet|laser|shot|bolt|arrow|slash)$/i;
-const OBJECTIVE_TEX = /(crystal|coin|gem|orb|pickup|node|plate|switch|power|key|star|relic|portal|exit|goal|door|flag|chest)/i;
+const OBJECTIVE_TEX = /(crystal|coin|gem|orb|pickup|node|pad|plate|switch|power|key|star|relic|portal|exit|goal|door|flag|chest|beacon|terminal|artifact)/i;
 
 interface SteerRuntime {
   spec: TopDownSteerSpec;
@@ -141,7 +141,7 @@ interface SteerRuntime {
 }
 
 function initSteerRuntime(spec: TopDownSteerSpec): SteerRuntime {
-  const markers = gridMarkers(spec.grid, 'SNPACGEXTHQM');
+  const markers = gridMarkers(spec.grid, 'SNPACGEXTHQMFKR');
   const s = markers.S?.[0];
   const hazardCoords: Array<{ x: number; y: number }> = [];
   for (const ch of spec.hazardChars ?? 'AEHQ') {
@@ -269,6 +269,9 @@ function extractTopDownTelemetry(
     if (g === rt.playerObj) continue;
     const tex = g.texture?.key ?? '';
     if (!tex || tex === '__DEFAULT' || tex === '__WHITE' || /^__(dot|halo)_/.test(tex)) continue;
+    const sfX = (g as { scrollFactorX?: number }).scrollFactorX;
+    const sfY = (g as { scrollFactorY?: number }).scrollFactorY;
+    if (!g.body && ((typeof sfX === 'number' && sfX !== 1) || (typeof sfY === 'number' && sfY !== 1))) continue;
     if (g.getData?.('wall') === true || WALL_OR_BG_TEX.test(tex)) continue;
     const p = posOf(g);
     const spd = Math.hypot(p.vx, p.vy);

@@ -589,7 +589,7 @@ export function createTopDownSteerController(spec: TopDownSteerSpec): TopDownSte
     interactPressedAt: number | null;
   }
 
-  const markers = gridMarkers(grid, 'SNPACGEXTHQM');
+  const markers = gridMarkers(grid, 'SNPACGEXTHQMFKR');
   const goals: GoalCell[] = [];
   const lastGroupIdx = Math.max(0, objChars.length - 1);
   objChars.forEach((ch, gIdx) => {
@@ -603,7 +603,7 @@ export function createTopDownSteerController(spec: TopDownSteerSpec): TopDownSte
         x: center.x,
         y: center.y,
         groupIdx: gIdx,
-        isFinalExit: gIdx === lastGroupIdx && (ch === 'P' || ch === 'G'),
+        isFinalExit: gIdx === lastGroupIdx && (ch === 'P' || ch === 'G' || ch === 'E' || ch === 'X'),
         interact: interactChars.includes(ch),
         done: false,
         trackedSprite: false,

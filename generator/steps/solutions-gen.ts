@@ -36,25 +36,60 @@ function hasLivesHud(plan: GamePlan): boolean {
   return plan.config.hud.some((h) => h.format === 'hearts' || LIVES.test(h.key) || LIVES.test(h.label));
 }
 
-/** Choose objective order from grid markers + plan goal text. */
-export function inferTopDownObjectives(grid: string[], goalText: string): {
+/** Choose objective order & hazard chars from grid markers, plan goal text, and optional level/scene legend. */
+export function inferTopDownObjectives(grid: string[], goalText: string, extraContext = ''): {
   objectiveChars: string[];
   interactChars: string;
+  hazardChars: string;
 } {
-  const m = gridMarkers(grid);
+  const m = gridMarkers(grid, 'SNPACGEXTHQMFKR');
+  const ctxText = `${goalText}\n${extraContext}`;
   const hasN = (m.N?.length ?? 0) > 0;
   const hasP = (m.P?.length ?? 0) > 0;
   const hasC = (m.C?.length ?? 0) > 0;
+  const hasK = (m.K?.length ?? 0) > 0;
   const hasG = (m.G?.length ?? 0) > 0;
-  const crystalGate = hasC && hasP && /crystal|collect|resource|pickup/i.test(goalText);
-  // Pressure plates then exit portal (tile adventure pattern).
-  if (hasP && hasG) return { objectiveChars: ['P', 'G'], interactChars: '' };
-  if (hasN && hasP) return { objectiveChars: ['N', 'P'], interactChars: 'N' };
-  if (crystalGate) return { objectiveChars: ['C', 'P'], interactChars: '' };
-  if (hasG) return { objectiveChars: ['G'], interactChars: '' };
-  if (hasP) return { objectiveChars: ['P'], interactChars: '' };
-  if (hasN) return { objectiveChars: ['N'], interactChars: 'N' };
-  return { objectiveChars: ['P'], interactChars: '' };
+  const hasE = (m.E?.length ?? 0) > 0;
+  const hasX = (m.X?.length ?? 0) > 0;
+  const hasF = (m.F?.length ?? 0) > 0;
+  const hasM = (m.M?.length ?? 0) > 0;
+
+  const eIsExit = hasE && (
+    /\bE\b[^\n]{0,40}\b(exit|portal|escape|warp|goal)\b/i.test(ctxText)
+    || /ch\s*===?\s*['"]E['"][\s\S]{0,120}(?:portal|exit|levelComplete)/i.test(ctxText)
+    || ((m.E?.length ?? 0) === 1 && !hasP && !hasG && !/\bE\b[^\n]{0,30}\b(enemy|enemies|alien|hazard|crawler|mob)\b/i.test(ctxText))
+  );
+  const xIsExit = hasX && !eIsExit && (
+    /\bX\b[^\n]{0,40}\b(exit|portal|escape|warp|goal)\b/i.test(ctxText)
+    || (!hasP && !hasG && (m.X?.length ?? 0) === 1)
+  );
+  const pIsPad = hasP && (
+    eIsExit || xIsExit
+    || /\bP\b[^\n]{0,40}\b(pad|plate|switch|button|beacon)\b/i.test(ctxText)
+    || /pressure.?pad|padGroup|stepOnPad/i.test(ctxText)
+  );
+  const gIsGate = hasG && (eIsExit || xIsExit);
+
+  const objectiveChars: string[] = [];
+  if (hasC && !/\bC\b[^\n]{0,30}\b(crawler|enemy|alien|hazard)\b/i.test(ctxText)) objectiveChars.push('C');
+  if (hasK && /\bK\b[^\n]{0,30}\bkey\b/i.test(ctxText)) objectiveChars.push('K');
+  if (hasN) objectiveChars.push('N');
+  if (pIsPad) objectiveChars.push('P');
+
+  if (eIsExit) objectiveChars.push('E');
+  else if (xIsExit) objectiveChars.push('X');
+  else if (hasP) objectiveChars.push('P');
+  else if (hasG && !gIsGate) objectiveChars.push('G');
+
+  if (objectiveChars.length === 0 && hasG) objectiveChars.push('G');
+  if (objectiveChars.length === 0) objectiveChars.push('P');
+
+  let hazardChars = 'AHQ';
+  if (!eIsExit) hazardChars += 'E';
+  if (hasF && (/\bF\b[^\n]{0,40}\b(floater|enemy|alien|drone|creature|hazard|mob|slime)\b/i.test(ctxText) || !objectiveChars.includes('F'))) hazardChars += 'F';
+  if (hasM && /\bM\b[^\n]{0,40}\b(monster|enemy|alien|mob|boss)\b/i.test(ctxText)) hazardChars += 'M';
+
+  return { objectiveChars, interactChars: hasN ? 'N' : '', hazardChars };
 }
 
 function writeBoardBfsSolutions(ctx: RunContext, plan: GamePlan, tweenMs: number): SolutionsGenOutput {
@@ -180,11 +215,16 @@ function writeContinuousSolutions(ctx: RunContext, plan: GamePlan): SolutionsGen
   const grids = extractGridsFromLevelsSource(levelsSrc);
   const errors: CheckError[] = [];
   const ref: Array<{ n: number; steps: number; lastAt: number }> = [];
-  const goalText = plan.design.content.levels.map((l) => l.goal).join(' ');
+  const goalText = plan.design.content.levels.map((l) => `${l.goal} ${l.layout}`).join(' ');
+  const sceneText = ctx.workspace.list(GAME + 'scenes/').map((p) => ctx.workspace.read(p) ?? '').join('\n');
+  const legendContext = `${plan.design.coreLoop}\n${levelsSrc}\n${sceneText}`;
+  const inferred = grids.map((g) => inferTopDownObjectives(g.grid, goalText, legendContext));
+  const loseHazards = inferred[0]?.hazardChars ?? 'AEHQ';
 
-  for (const g of grids) {
+  for (let i = 0; i < grids.length; i++) {
+    const g = grids[i]!;
     try {
-      const { objectiveChars, interactChars } = inferTopDownObjectives(g.grid, goalText);
+      const { objectiveChars, interactChars, hazardChars } = inferred[i]!;
       const baseOpts = {
         label: `level ${g.n}`,
         grid: g.grid,
@@ -194,13 +234,13 @@ function writeContinuousSolutions(ctx: RunContext, plan: GamePlan): SolutionsGen
         objectiveChars,
         interactChars,
       };
-      // Prefer routing around enemy/hazard tiles ('A','E','H','Q') so static reachability checks respect guarded rooms,
+      // Prefer routing around enemy/hazard tiles so static reachability checks respect guarded rooms,
       // falling back to '#' only if an enemy sits directly in a doorway (which closed-loop combat clears with action1).
       let steps: SolutionStep[];
       try {
-        steps = solveTopDownSteer({ ...baseOpts, solidChars: '#AEHQ', hazardChars: 'AEHQ' });
+        steps = solveTopDownSteer({ ...baseOpts, solidChars: `#${hazardChars}`, hazardChars });
       } catch {
-        steps = solveTopDownSteer({ ...baseOpts, hazardChars: 'AEHQ' });
+        steps = solveTopDownSteer({ ...baseOpts, hazardChars });
       }
       const timeoutAt = steps[0] && 'steer' in steps[0] ? (steps[0].steer.timeoutMs ?? 30_000) : 30_000;
       ref.push({ n: g.n, steps: steps.length, lastAt: timeoutAt });
@@ -223,7 +263,7 @@ function writeContinuousSolutions(ctx: RunContext, plan: GamePlan): SolutionsGen
         tileSize: tuning.tileSize,
         speed: tuning.speed,
         diagonalFactor: tuning.diagonalFactor,
-        hazardChars: 'AEHQ',
+        hazardChars: loseHazards,
       });
       canLose = true;
     } catch (e) {
@@ -243,6 +283,7 @@ function writeContinuousSolutions(ctx: RunContext, plan: GamePlan): SolutionsGen
 
   const loseImport = canLose || hasLivesHud(plan) ? ', solveTopDownSteerLose' : '';
   const loseType = hasLivesHud(plan) ? 'LoseSpec, ' : '';
+  const levelSpecsJson = JSON.stringify(inferred);
   const parts: string[] = [
     '/**',
     ' * Proof-of-play — closed-loop top-down navigation & live combat via solveTopDownSteer.',
@@ -277,29 +318,15 @@ function writeContinuousSolutions(ctx: RunContext, plan: GamePlan): SolutionsGen
     '  return { tileSize, speed, diagonalFactor };',
     '}',
     '',
-    `const GOAL_TEXT = ${JSON.stringify(goalText)};`,
-    '',
-    'function objectives(grid: string[]) {',
-    '  const join = grid.join("");',
-    '  const has = (ch: string) => join.includes(ch);',
-    '  const crystalGate = has("C") && has("P") && /crystal|collect|resource|pickup/i.test(GOAL_TEXT);',
-    '  if (has("P") && has("G")) return { objectiveChars: ["P", "G"], interactChars: "" };',
-    '  if (has("N") && has("P")) return { objectiveChars: ["N", "P"], interactChars: "N" };',
-    '  if (crystalGate) return { objectiveChars: ["C", "P"], interactChars: "" };',
-    '  if (has("G")) return { objectiveChars: ["G"], interactChars: "" };',
-    '  if (has("P")) return { objectiveChars: ["P"], interactChars: "" };',
-    '  if (has("N")) return { objectiveChars: ["N"], interactChars: "N" };',
-    '  return { objectiveChars: ["P"], interactChars: "" };',
-    '}',
+    `const LEVEL_OBJECTIVES: Array<{ objectiveChars: string[]; interactChars: string; hazardChars: string }> = ${levelSpecsJson};`,
     '',
     'function solveLevel(n: number): SolutionStep[] {',
     '  const level = LEVELS[n - 1];',
     '  if (!level) throw new Error(`no LEVELS[${n - 1}]`);',
     '  const { tileSize, speed, diagonalFactor } = nav();',
     '  const grid = gridOf(level);',
-    '  const { objectiveChars, interactChars } = objectives(grid);',
-    '  const base = { label: `level ${n}`, grid, tileSize, speed, diagonalFactor, objectiveChars, interactChars, hazardChars: "AEHQ" };',
-    '  return solveTopDownSteer(base);',
+    '  const spec = LEVEL_OBJECTIVES[n - 1] ?? LEVEL_OBJECTIVES[0] ?? { objectiveChars: ["P"], interactChars: "", hazardChars: "AEHQ" };',
+    '  return solveTopDownSteer({ label: `level ${n}`, grid, tileSize, speed, diagonalFactor, ...spec });',
     '}',
     '',
     'export const solutions: Record<number, SolutionStep[]> = Object.fromEntries(',
@@ -317,7 +344,7 @@ function writeContinuousSolutions(ctx: RunContext, plan: GamePlan): SolutionsGen
       'export const lose: LoseSpec = {',
       '  steps: (() => {',
       '    const { tileSize, speed, diagonalFactor } = nav();',
-      "    return solveTopDownSteerLose({ label: 'lose', grid: gridOf(LEVELS[0]), tileSize, speed, diagonalFactor, hazardChars: 'AEHQ' });",
+      `    return solveTopDownSteerLose({ label: 'lose', grid: gridOf(LEVELS[0]), tileSize, speed, diagonalFactor, hazardChars: ${JSON.stringify(loseHazards)} });`,
       '  })(),',
       '  withinMs: 60_000,',
       '};',

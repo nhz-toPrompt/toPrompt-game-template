@@ -18,6 +18,7 @@ import { validatePlan } from '../generator/steps/plan';
 import { parseTsc } from '../generator/steps/checks';
 import { prepareApp } from '../generator/steps/config';
 import { hint } from '../generator/steps/fixer';
+import { inferTopDownObjectives } from '../generator/steps/solutions-gen';
 import { writeSummary } from '../generator/summary';
 import { Workspace } from '../generator/workspace';
 import {
@@ -468,4 +469,70 @@ test('Priority 7A: prepareApp omits generator tests and parseTsc preserves multi
   assert.equal(parsed.length, 2);
   assert.match(parsed[0].message, /Property 'originX' is private/);
   assert.match(hint(parsed[0]), /originX|base class/);
+
+  // R15 must NOT false-positive when an enemy takes damage (cr.takeDamage()) before score += N in an attack handler.
+  const tmpMelee = mkdtempSync(join(tmpdir(), 'stage0-melee-'));
+  try {
+    execFileSync(TSX_BIN, ['-e', `
+      import { cpSync, mkdirSync } from 'node:fs';
+      import { join } from 'node:path';
+      mkdirSync(join(${JSON.stringify(tmpMelee)}, 'src/game/scenes'), { recursive: true });
+      mkdirSync(join(${JSON.stringify(tmpMelee)}, 'src/game/data'), { recursive: true });
+      mkdirSync(join(${JSON.stringify(tmpMelee)}, 'src/game/art'), { recursive: true });
+      cpSync(${JSON.stringify(join(ROOT, 'scripts'))}, join(${JSON.stringify(tmpMelee)}, 'scripts'), { recursive: true });
+      cpSync(${JSON.stringify(join(ROOT, 'src/game/core'))}, join(${JSON.stringify(tmpMelee)}, 'src/game/core'), { recursive: true });
+      cpSync(${JSON.stringify(join(ROOT, 'src/app'))}, join(${JSON.stringify(tmpMelee)}, 'src/app'), { recursive: true });
+      cpSync(${JSON.stringify(join(ROOT, 'src/components'))}, join(${JSON.stringify(tmpMelee)}, 'src/components'), { recursive: true });
+      cpSync(${JSON.stringify(join(ROOT, 'tsconfig.json'))}, join(${JSON.stringify(tmpMelee)}, 'tsconfig.json'));
+      cpSync(${JSON.stringify(join(ROOT, 'foundation.lock.json'))}, join(${JSON.stringify(tmpMelee)}, 'foundation.lock.json'));
+    `]);
+    symlinkSync(join(ROOT, 'node_modules'), join(tmpMelee, 'node_modules'));
+    writeFileSync(join(tmpMelee, 'src/game/game.config.ts'), `import { defineGame } from '@/game/core/configSchema';
+export const gameConfig = defineGame({ id: 'melee-sim', title: 'M', tagline: 'M', style: 'action', orientation: 'landscape', pixelArt: false, physics: { engine: 'arcade', gravityY: 0 }, controls: { scheme: 'dpad+1', hint: 'a', touchHint: 'b' }, hud: [{ key: 'score', label: 'Score', format: 'number' }, { key: 'health', label: 'Health', format: 'hearts', max: 3 }], startScene: 'Game', levels: 1, theme: { background: '#000', primary: '#fff', accent: '#f00', text: '#fff', font: 'sans' }, features: { localLeaderboard: false, dailyChallenge: false }, addons: [] });`);
+    writeFileSync(join(tmpMelee, 'src/game/data/tuning.ts'), `export const TUNING = { score: 100 } as const;`);
+    writeFileSync(join(tmpMelee, 'src/game/data/solutions.ts'), `export const solutions = { 1: [{ at: 0, action: 'right', down: true }, { at: 4500, action: 'right', down: false }] }; export const lose = { steps: [{ at: 0, action: 'right', down: true }, { at: 4500, action: 'right', down: false }] };`);
+    writeFileSync(join(tmpMelee, 'src/game/scenes/BootScene.ts'), `import { BaseScene } from '@/game/core/BaseScene'; export class BootScene extends BaseScene { constructor(){ super('Boot'); } protected onCreate(){} }`);
+    writeFileSync(join(tmpMelee, 'src/game/scenes/index.ts'), `import { BootScene } from './BootScene'; import { GameScene } from './GameScene'; export const scenes = [BootScene, GameScene];`);
+    writeFileSync(join(tmpMelee, 'src/game/scenes/GameScene.ts'), `import { BaseScene } from '@/game/core/BaseScene';
+import { TUNING } from '../data/tuning';
+export class GameScene extends BaseScene {
+  private score = 0; private health = 3;
+  private enemies = [{ takeDamage() {} }];
+  private player = { takeDamage() { return true; } };
+  constructor(){ super('Game'); }
+  protected onCreate(){ this.stat('score', this.score); this.stat('health', this.health); }
+  private doMeleeSwing() {
+    for (const cr of this.enemies) {
+      cr.takeDamage();
+      this.score += TUNING.score;
+      this.stat('score', this.score);
+    }
+  }
+  private onEnemyContact() {
+    if (this.player.takeDamage()) { this.health--; this.stat('health', this.health); }
+    if (this.health <= 0) this.gameOver({ score: this.score, won: false, stats: {} });
+  }
+}`);
+    const out = spawnSync(TSX_BIN, [join(tmpMelee, 'scripts/check-game.ts'), '--no-typecheck', '--json'], { cwd: tmpMelee, encoding: 'utf8' });
+    const parsedOut = JSON.parse(out.stdout || '{}') as { issues?: Array<{ rule: string; msg: string }> };
+    assert.equal(parsedOut.issues?.some((i) => i.rule === 'R15'), false, `enemy takeDamage() must not trigger R15: ${out.stdout}`);
+  } finally {
+    rmSync(tmpMelee, { recursive: true, force: true });
+  }
+
+  // inferTopDownObjectives handles crystal + pressure pad + gate + exit E + floater F cleanly.
+  const infPadExit = inferTopDownObjectives(
+    ['#######', '#S.C.P#', '#.F.G.#', '#....E#', '#######'],
+    'Collect crystals, step on pressure pads to open gates, reach exit portal',
+    'S player start  E exit portal  C crystal  P pressure pad  G gate  F floater enemy',
+  );
+  assert.deepEqual(infPadExit.objectiveChars, ['C', 'P', 'E']);
+  assert.equal(infPadExit.hazardChars.includes('E'), false);
+  assert.equal(infPadExit.hazardChars.includes('F'), true);
+
+  const infCrystalPortal = inferTopDownObjectives(
+    ['#####', '#S.C#', '#A.P#', '#####'],
+    'Collect all crystals and reach the exit portal',
+  );
+  assert.deepEqual(infCrystalPortal.objectiveChars, ['C', 'P']);
 });

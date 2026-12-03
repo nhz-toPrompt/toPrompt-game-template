@@ -65,7 +65,7 @@ export function extractGridsDetailed(src: string): ExtractGridsResult {
       grid: rows,
       cols,
       rows: rows.length,
-      markers: gridMarkers(rows, 'SNPACGEXTH'),
+      markers: gridMarkers(rows, 'SNPACGEXTHQMFKR'),
     });
   }
   return { grids, malformed };
@@ -154,13 +154,13 @@ export function workspaceIsTileStep(wsRead: (path: string) => string | undefined
   return false;
 }
 
-/** True when workspace levels look like top-down char grids with S + (N|P|G). */
+/** True when workspace levels look like top-down char grids with S + (N|P|G|E|X). */
 export function levelsLookTopDownNav(levelsSrc: string): boolean {
   const grids = extractGridsFromLevelsSource(levelsSrc);
   if (!grids.length) return false;
   return grids.every((g) => {
     const s = g.markers['S']?.length ?? 0;
-    const goals = (g.markers['N']?.length ?? 0) + (g.markers['P']?.length ?? 0) + (g.markers['G']?.length ?? 0);
+    const goals = (g.markers['N']?.length ?? 0) + (g.markers['P']?.length ?? 0) + (g.markers['G']?.length ?? 0) + (g.markers['E']?.length ?? 0) + (g.markers['X']?.length ?? 0);
     return s === 1 && goals >= 1;
   });
 }
@@ -250,8 +250,8 @@ export function validatePlanAgainstLevels(plan: GamePlan, levelsSrc: string | un
     if ((g.markers['S']?.length ?? 0) !== 1) {
       issues.push({ rule: 'R16', file, line: 1, message: `${tag}: need exactly one 'S' spawn (found ${g.markers['S']?.length ?? 0})` });
     }
-    if ((g.markers['P']?.length ?? 0) < 1 && /portal|exit/i.test(pl.goal + pl.layout) && (g.markers['G']?.length ?? 0) < 1) {
-      issues.push({ rule: 'R16', file, line: 1, message: `${tag}: plan mentions a portal/exit but levels.ts has no 'P' or 'G'` });
+    if ((g.markers['P']?.length ?? 0) < 1 && /portal|exit/i.test(pl.goal + pl.layout) && (g.markers['G']?.length ?? 0) < 1 && (g.markers['E']?.length ?? 0) < 1 && (g.markers['X']?.length ?? 0) < 1) {
+      issues.push({ rule: 'R16', file, line: 1, message: `${tag}: plan mentions a portal/exit but levels.ts has no 'P', 'E', 'X', or 'G'` });
     }
     if ((g.markers['S']?.length ?? 0) === 1) {
       const start = g.markers['S'][0];
@@ -287,7 +287,7 @@ export function geometryFixerContext(plan: GamePlan, levelsSrc: string | undefin
     lines.push('Current data/levels.ts grids:');
     for (const g of grids) {
       const m = g.markers;
-      lines.push(`- level ${g.n}: ${g.cols}×${g.rows}; S=${fmt(m.S)} N=${fmt(m.N)} P=${fmt(m.P)} G=${fmt(m.G)} C×${m.C?.length ?? 0} A×${m.A?.length ?? 0}`);
+      lines.push(`- level ${g.n}: ${g.cols}×${g.rows}; S=${fmt(m.S)} N=${fmt(m.N)} P=${fmt(m.P)} G=${fmt(m.G)} E=${fmt(m.E)} C×${m.C?.length ?? 0} A×${m.A?.length ?? 0} F×${m.F?.length ?? 0}`);
     }
   }
   return lines.join('\n');
